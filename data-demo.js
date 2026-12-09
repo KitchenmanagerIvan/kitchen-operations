@@ -1,0 +1,86 @@
+// DEMO data layer: fake kitchen, saved in this browser only. Same functions as data-supabase.js.
+(function(){
+const KEY='kitchenOps.demo.v2';
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+const clone=o=>JSON.parse(JSON.stringify(o));
+let S=null, me=null; const subs=new Set();
+const store={get(){try{return localStorage.getItem(KEY)}catch(e){return null}},set(v){try{localStorage.setItem(KEY,v)}catch(e){}},del(){try{localStorage.removeItem(KEY)}catch(e){}}};
+const save=()=>store.set(JSON.stringify(S));
+const emit=()=>{save();subs.forEach(f=>{try{f()}catch(e){console.warn(e)}})};
+
+function seed(){
+  const U=window.PrepUtil, today=U.workDay(), y=U.addDays(today,-1), t2=U.addDays(today,1);
+  const P=[['Iván Demo','ID',true],['Ana Lima','AL'],['Ben Oslo','BO'],['Chen Tokyo','CT'],['Dara Cairo','DC'],['Eli Rome','ER']];
+  const profiles=P.map(([name,initials,admin],i)=>({id:'u'+i,email:name.split(' ')[0].toLowerCase()+'@example.com',name,initials,is_admin:!!admin,active:true}));
+  profiles.push({id:'u9',email:'new.person@example.com',name:'new.person',initials:'',is_admin:false,active:false});
+  const t=(date,sort,item,qty,unit,action,assignee,extra)=>Object.assign({id:uid(),date,sort,item,qty,unit,action,assignee:assignee||null,worker:null,partner:null,partner_status:null,status:'todo',segments:[],started_at:null,finished_at:null,minutes:null,done_qty:null,note:'',op_note:'',photos:[],urgent:false,ready_by:null,recurring_id:null,deleted_at:null,synced:null,sync_error:null,notion_date:null,help_status:null,help_note:'',help_at:null,helper:null,created_at:new Date().toISOString()},extra||{});
+  const now=Date.now(), min=60000, iso=ms=>new Date(ms).toISOString();
+  const doneX=(mins,qty,who,ago)=>({status:'done',worker:who,segments:[{s:now-ago*min-mins*min,e:now-ago*min}],started_at:iso(now-ago*min-mins*min),finished_at:iso(now-ago*min),minutes:mins,done_qty:qty});
+  const hh=d=>{const x=new Date(now+d*min);return String(x.getHours()).padStart(2,'0')+':'+String(x.getMinutes()).padStart(2,'0')};
+  const tasks=[
+    t(today,1,'Red pepper brunoise',8,'kg','cut','u1',Object.assign(doneX(42,8,'u1',70),{})),
+    t(today,2,'Red onion julienne',5,'kg','cut','u1',{status:'doing',worker:'u1',segments:[{s:now-11*min}],started_at:iso(now-11*min)}),
+    t(today,3,'Red bell pepper',10,'kg','cook','u2',{ready_by:hh(20),urgent:true,note:'Oven RA2, 180 °C',status:'doing',worker:'u2',segments:[{s:now-25*min}],started_at:iso(now-25*min),help_status:'open',help_note:'Won’t make the ready-by time – 6 kg left',help_at:iso(now-3*min)}),
+    t(today,4,'Basil pesto',3,'l','cut','u2'),
+    t(today,5,'Caesar dressing',120,'cups','dressing','u3',doneX(35,124,'u3',30)),
+    t(today,6,'Peanut dressing',140,'cups','dressing','u3'),
+    t(today,7,'Eggs boiled',120,'pcs','pcs','u4',{ready_by:hh(-15)}),
+    t(today,9,'Cucumber slices',6,'kg','cut','u4',Object.assign(doneX(30,6,'u4',100),{partner:'u5',partner_status:'pending'})),
+    t(today,10,'Chicken thighs marinated',18,'kg','cook','u5'),
+    t(y,1,'Red pepper brunoise',7,'kg','cut','u1',doneX(39,7,'u1',1500)),
+    t(y,2,'Red pepper brunoise',6,'kg','cut','u2',doneX(45,6,'u2',1450)),
+    t(y,3,'Caesar dressing',100,'cups','dressing','u3',Object.assign(doneX(30,100,'u3',1400),{synced:true,notion_date:today})),
+    t(y,4,'Cucumber slices',6,'kg','cut','u4',doneX(27,6,'u4',1420)),
+    t(y,5,'Chicken thighs marinated',15,'kg','cook','u5'),
+    t(t2,1,'Red pepper brunoise',9,'kg','cut','u1'),
+    t(t2,2,'Honey mustard dressing',90,'cups','dressing','u3')
+  ];
+  return {profiles,tasks,
+    recurring:[],
+    messages:[{id:uid(),body:'New menu starts Friday – check the new dressing labels.',show_until:U.addDays(today,3),created_at:new Date().toISOString(),created_by:'u0'}],
+    handovers:[{id:uid(),date:y,body:'Peanut dressing bags are on the 2nd shelf of KH2. Slicer blade is blunt – use slicer 2.',author:'u2',created_at:iso(now-9*60*min)}],
+    dressing_names:['caesar dressing','peanut dressing','honey mustard dressing']};
+}
+
+window.PrepDB={
+  mode:'demo',
+  async init(){const raw=store.get();try{S=raw?JSON.parse(raw):null}catch(e){S=null}if(!S||!S.profiles){S=seed();save()}
+    try{const m=sessionStorage.getItem(KEY+'.me');if(m)me=S.profiles.find(p=>p.id===m)||null}catch(e){}},
+  resetDemo(){store.del();S=seed();save();emit()},
+  demoPeople(){return S.profiles.filter(p=>p.active)},
+  async demoLogin(id){me=S.profiles.find(p=>p.id===id)||null;try{sessionStorage.setItem(KEY+'.me',id)}catch(e){}return me},
+  async session(){return me?clone(S.profiles.find(p=>p.id===me.id)):null},
+  async signIn(){throw new Error('Demo mode: tap a name instead.')},
+  async signOut(){me=null;try{sessionStorage.removeItem(KEY+'.me')}catch(e){}},
+  async profiles(){return clone(S.profiles)},
+  async updateProfile(id,patch){const p=S.profiles.find(x=>x.id===id);Object.assign(p,patch);emit();return clone(p)},
+  async addDemoProfile(name,email){const p={id:uid(),email,name,initials:'',is_admin:false,active:false};S.profiles.push(p);emit();return p},
+  async tasks(date){return clone(S.tasks.filter(t=>t.date===date&&!t.deleted_at))},
+  async tasksRange(from,to){return clone(S.tasks.filter(t=>t.date>=from&&t.date<=to&&!t.deleted_at))},
+  subscribe(date,cb){subs.add(cb);return()=>subs.delete(cb)},
+  async insertTasks(arr){const out=arr.map(a=>Object.assign({id:uid(),help_status:null,help_note:'',help_at:null,helper:null,worker:null,partner:null,partner_status:null,status:'todo',segments:[],started_at:null,finished_at:null,minutes:null,done_qty:null,note:'',op_note:'',photos:[],urgent:false,ready_by:null,recurring_id:null,deleted_at:null,synced:null,sync_error:null,notion_date:null,created_at:new Date().toISOString()},a));S.tasks.push(...out);emit();return clone(out)},
+  async updateTask(id,patch){const t=S.tasks.find(x=>x.id===id);if(!t)throw new Error('Task not found');
+    const wasDone=t.status==='done';Object.assign(t,patch);
+    if(t.action==='dressing'&&t.status==='done'&&(!wasDone||'done_qty' in patch)){t.synced=false;t.sync_error=null}
+    emit();return clone(t)},
+  async deleteTask(id){const t=S.tasks.find(x=>x.id===id);if(t){t.deleted_at=new Date().toISOString();emit()}},
+  async recurring(){return clone(S.recurring.filter(r=>!r.deleted_at))},
+  async saveRecurring(r){if(r.id){Object.assign(S.recurring.find(x=>x.id===r.id),r)}else{r.id=uid();S.recurring.push(r)}emit();return clone(r)},
+  async deleteRecurring(id){const r=S.recurring.find(x=>x.id===id);if(r)r.deleted_at=new Date().toISOString();emit()},
+  async ensureRecurring(date){if(date<window.PrepUtil.workDay())return;const dow=new Date(date+'T12:00:00').getDay();let n=0;
+    for(const r of S.recurring){if(r.deleted_at||!r.active||!r.days.includes(dow))continue;if(S.tasks.some(t=>t.date===date&&t.recurring_id===r.id))continue;
+      S.tasks.push({id:uid(),date,sort:r.sort||0,item:r.item,qty:r.qty,unit:r.unit,action:r.action,assignee:r.assignee,worker:null,partner:null,partner_status:null,status:'todo',segments:[],started_at:null,finished_at:null,minutes:null,done_qty:null,note:r.note||'',op_note:'',photos:[],urgent:r.urgent,ready_by:r.ready_by,recurring_id:r.id,deleted_at:null,synced:null,sync_error:null,notion_date:null,created_at:new Date().toISOString()});n++}
+    if(n)emit()},
+  async messages(){return clone(S.messages).sort((a,b)=>b.created_at.localeCompare(a.created_at))},
+  async addMessage(body,show_until){S.messages.push({id:uid(),body,show_until,created_at:new Date().toISOString(),created_by:me&&me.id});emit()},
+  async deleteMessage(id){S.messages=S.messages.filter(m=>m.id!==id);emit()},
+  async handovers(limit){return clone(S.handovers).sort((a,b)=>b.created_at.localeCompare(a.created_at)).slice(0,limit||5)},
+  async addHandover(body,date){S.handovers.push({id:uid(),date,body,author:me&&me.id,created_at:new Date().toISOString()});emit()},
+  async dressingNames(){return clone(S.dressing_names)},
+  async setDressingName(name,on){name=name.trim().toLowerCase();S.dressing_names=S.dressing_names.filter(n=>n!==name);if(on)S.dressing_names.push(name);save()},
+  async uploadPhoto(taskId,blob){return await new Promise((ok,bad)=>{const r=new FileReader();r.onload=()=>ok(r.result);r.onerror=bad;r.readAsDataURL(blob)})},
+  async photoUrl(path){return path},
+  async notify(){return {message:'demo'}},
+  async syncNotion(){let n=0;const nw=window.PrepUtil.nextWorkDay;for(const t of S.tasks){if(t.action==='dressing'&&t.status==='done'&&t.synced===false){t.synced=true;t.notion_date=nw(t.date);t.sync_error=null;n++}}if(n)emit();return {ok:true,msg:n?'Demo: '+n+' dressing'+(n>1?'s':'')+' marked as sent to Notion.':''}}
+};
+})();

@@ -1,0 +1,48 @@
+// LIVE data layer: Supabase (database + login + photo storage). Same functions as data-demo.js.
+(function(){
+const C=window.PREP_CONFIG; let sb=null, me=null;
+const fixT=t=>{if(!t)return t;t.qty=t.qty==null?0:+t.qty;t.done_qty=t.done_qty==null?null:+t.done_qty;t.minutes=t.minutes==null?null:+t.minutes;t.ready_by=t.ready_by?String(t.ready_by).slice(0,5):null;t.segments=t.segments||[];t.photos=t.photos||[];return t};
+const chk=({data,error})=>{if(error)throw new Error(error.message||String(error));return data};
+const BUCKET='task-photos';
+
+window.PrepDB={
+  mode:'live',
+  async init(){sb=window.supabase.createClient(C.SUPABASE_URL,C.SUPABASE_ANON_KEY,{auth:{persistSession:true,autoRefreshToken:true}})},
+  async session(){const {data}=await sb.auth.getSession();if(!data.session)return null;
+    const p=chk(await sb.from('profiles').select('*').eq('id',data.session.user.id).maybeSingle());me=p;return p||{id:data.session.user.id,email:data.session.user.email,name:data.session.user.email,active:false,is_admin:false}},
+  async signIn(email,password){chk(await sb.auth.signInWithPassword({email,password}));return this.session()},
+  async signOut(){await sb.auth.signOut();me=null},
+  async profiles(){return chk(await sb.from('profiles').select('*').order('name'))},
+  async updateProfile(id,patch){return chk(await sb.from('profiles').update(patch).eq('id',id).select().single())},
+  async tasks(date){return chk(await sb.from('tasks').select('*').eq('date',date).is('deleted_at',null).order('sort')).map(fixT)},
+  async tasksRange(from,to){const out=[];for(let i=0;;i+=1000){const d=chk(await sb.from('tasks').select('*').gte('date',from).lte('date',to).is('deleted_at',null).order('date').range(i,i+999));out.push(...d);if(d.length<1000)break}return out.map(fixT)},
+  subscribe(date,cb){let t=null;const fire=()=>{clearTimeout(t);t=setTimeout(cb,250)};
+    const ch=sb.channel('tasks-'+date+'-'+Math.random().toString(36).slice(2)).on('postgres_changes',{event:'*',schema:'public',table:'tasks',filter:'date=eq.'+date},fire)
+      .on('postgres_changes',{event:'*',schema:'public',table:'messages'},fire).on('postgres_changes',{event:'*',schema:'public',table:'handovers'},fire).subscribe();
+    const poll=setInterval(cb,60000);return()=>{clearInterval(poll);sb.removeChannel(ch)}},
+  async insertTasks(arr){return chk(await sb.from('tasks').insert(arr).select()).map(fixT)},
+  async updateTask(id,patch){return fixT(chk(await sb.from('tasks').update(patch).eq('id',id).select().single()))},
+  async deleteTask(id){chk(await sb.from('tasks').update({deleted_at:new Date().toISOString()}).eq('id',id))},
+  async recurring(){return chk(await sb.from('recurring').select('*').is('deleted_at',null).order('sort')).map(r=>(r.ready_by=r.ready_by?String(r.ready_by).slice(0,5):null,r.qty=+r.qty,r))},
+  async saveRecurring(r){const x=Object.assign({},r);if(x.id){const id=x.id;delete x.id;return chk(await sb.from('recurring').update(x).eq('id',id).select().single())}delete x.id;return chk(await sb.from('recurring').insert(x).select().single())},
+  async deleteRecurring(id){chk(await sb.from('recurring').update({deleted_at:new Date().toISOString()}).eq('id',id))},
+  async ensureRecurring(date){chk(await sb.rpc('ensure_recurring',{d:date}))},
+  async messages(){return chk(await sb.from('messages').select('*').order('created_at',{ascending:false}).limit(50))},
+  async addMessage(body,show_until){chk(await sb.from('messages').insert({body,show_until,created_by:me&&me.id}))},
+  async deleteMessage(id){chk(await sb.from('messages').delete().eq('id',id))},
+  async handovers(limit){return chk(await sb.from('handovers').select('*').order('created_at',{ascending:false}).limit(limit||5))},
+  async addHandover(body,date){chk(await sb.from('handovers').insert({body,date,author:me&&me.id}))},
+  async dressingNames(){return chk(await sb.from('dressing_names').select('name')).map(r=>r.name)},
+  async setDressingName(name,on){name=name.trim().toLowerCase();if(on)chk(await sb.from('dressing_names').upsert({name}));else chk(await sb.from('dressing_names').delete().eq('name',name))},
+  async uploadPhoto(taskId,blob){const path=taskId+'/'+Date.now()+'-'+Math.random().toString(36).slice(2,6)+'.jpg';
+    chk(await sb.storage.from(BUCKET).upload(path,blob,{contentType:'image/jpeg',upsert:false}));return path},
+  async photoUrl(path){if(/^data:/.test(path))return path;const d=chk(await sb.storage.from(BUCKET).createSignedUrl(path,3600));return d.signedUrl},
+  async savePush(sub){const j=sub.toJSON();chk(await sb.from('push_subscriptions').upsert({endpoint:j.endpoint,user_id:me.id,p256dh:j.keys.p256dh,auth:j.keys.auth,device:navigator.userAgent.slice(0,120)}))},
+  async removePush(endpoint){chk(await sb.from('push_subscriptions').delete().eq('endpoint',endpoint))},
+  async notify(payload){const {data,error}=await sb.functions.invoke('notify',{body:payload});if(error)console.warn('notify',error.message);return data},
+  async syncNotion(force){if(!C.NOTION_SYNC)return {ok:true,msg:''};
+    const {data,error}=await sb.functions.invoke('notion-dressings',{body:{force:!!force}});
+    if(error){let m=error.message||'Could not reach the Notion sync.';try{const b=await error.context.json();if(b&&b.error)m=b.error}catch(e){}return {ok:false,msg:m}}
+    return {ok:true,msg:(data&&data.message)||''}}
+};
+})();

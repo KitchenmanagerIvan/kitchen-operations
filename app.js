@@ -1,0 +1,507 @@
+// Kitchen Operations (Prep) – app screens. Talks only to window.PrepDB (demo or live).
+(function(){
+const C=window.PREP_CONFIG, DB=window.PrepDB, U=window.PrepUtil;
+const {esc,fmtDur,fmtNum,hm,addDays,dayLabel,readyMs}=U;
+const $=s=>document.querySelector(s);
+const main=()=>$('#main');
+
+/* ---------------- state ---------------- */
+const st={addMsg:'',me:null,people:[],tasks:[],day:null,loadedDay:null,msgs:[],hands:[],dress:[],finishing:null,helping:null,push:null,helpSeen:null,busy:new Set(),unsub:null,navs:0,notified:new Set(),toastT:null};
+const today=()=>U.workDay();
+const person=id=>st.people.find(p=>p.id===id);
+const pName=id=>{const p=person(id);return p?p.name:''};
+const activePeople=()=>st.people.filter(p=>p.active);
+const isAdmin=()=>!!(st.me&&st.me.is_admin);
+
+/* ---------------- task helpers ---------------- */
+const ACT={cut:'Cut',cook:'Cook',dressing:'Dressing',pcs:'Pcs',task:'Task'};
+const PCS=/^(pcs|pc|uds|ud|stk|x)$/i, CUPS=/^cups?$/i, CK=/(^|\s)cook(?=\s|$)/i, DR=/(^|\s)dressing(?=\s|$)/i;
+const act=t=>ACT[t.action]?t.action:'cut';
+const elapsed=t=>(t.segments||[]).reduce((a,s)=>a+((s.e||Date.now())-s.s),0);
+const rate=t=>t.status==='done'&&+t.done_qty>0&&t.minutes>0?t.minutes/+t.done_qty:null;
+const tag=t=>'<span class="tag '+act(t)+'">'+ACT[act(t)]+'</span>';
+const qtyTxt=t=>act(t)==='task'?'':act(t)==='dressing'?fmtNum(t.qty)+' cups':fmtNum(t.qty)+' '+esc(t.unit||'');
+const isDress=n=>st.dress.includes(String(n||'').trim().toLowerCase());
+const mine=t=>t.assignee===st.me.id||t.worker===st.me.id||(t.partner===st.me.id&&t.partner_status==='accepted');
+const open=t=>!t.assignee&&!t.worker;
+function timing(t){const r=readyMs(t.date,t.ready_by);if(!r)return null;
+  if(t.status==='done'){const f=Date.parse(t.finished_at);return f>r+60000?'donelate':'ontime'}
+  const left=r-Date.now();return left<0?'late':left<C.REMIND_MINUTES*60000?'soon':'ok'}
+const readyChip=t=>{if(!t.ready_by)return'';const s=timing(t);
+  return '<span class="pill '+(s==='late'?'late':s==='soon'?'soon':s==='donelate'?'paused':'')+'">'+(s==='late'?'Late · was ':s==='donelate'?'Finished late · ':'Ready by ')+esc(t.ready_by)+'</span>'};
+
+/* ---------------- ui bits ---------------- */
+function banner(text,kind){const b=$('#note');b.textContent=text||'';b.className='banner '+(kind||'warn');b.hidden=!text}
+function toast(text,undo){clearTimeout(st.toastT);const el=$('#toast');el.innerHTML='<span>'+esc(text)+'</span>'+(undo?'<button id="undoBtn">Undo</button>':'')+'<button id="toastX" aria-label="Close">✕</button>';el.hidden=false;
+  if(undo)$('#undoBtn').onclick=()=>{el.hidden=true;undo()};$('#toastX').onclick=()=>{el.hidden=true};
+  st.toastT=setTimeout(()=>{el.hidden=true},(undo?C.UNDO_SECONDS:4)*1000)}
+const err=e=>{console.warn(e);banner('Could not save: '+(e&&e.message||e),'warn')};
+function go(h){if(location.hash===h){render();return}st.navs++;location.hash=h}
+
+/* ---------------- routing ---------------- */
+function route(){const p=location.hash.replace(/^#\/?/,'').split('/');return {name:p[0]||'home',a:p[1]||'',b:p[2]||''}}
+window.addEventListener('hashchange',()=>{st.finishing=null;render()});
+
+/* ---------------- data loading ---------------- */
+async function loadDay(day,force){
+  if(st.loadedDay!==day||force){
+    if(st.unsub){st.unsub();st.unsub=null}
+    st.loadedDay=day;st.tasks=[];
+    if(day>=today())await DB.ensureRecurring(day).catch(e=>console.warn('repeat tasks',e));
+    st.unsub=DB.subscribe(day,()=>refresh());
+  }
+  await refresh();
+}
+async function refresh(){try{
+  const d=st.loadedDay;const [tasks,msgs,hands,people]=await Promise.all([DB.tasks(d),DB.messages(),DB.handovers(3),DB.profiles()]);
+  if(d!==st.loadedDay)return;
+  if(st.me&&!isAdmin()){const mineNow=tasks.filter(t=>t.assignee===st.me.id||t.helper===st.me.id).map(t=>t.id);
+    if(st.seenDay===d){const fresh=mineNow.filter(id=>!st.seenIds.has(id));if(fresh.length)toast('📋 '+fresh.length+' new task'+(fresh.length>1?'s':'')+' for you')}
+    st.seenDay=d;st.seenIds=new Set(mineNow)}
+  st.tasks=tasks;st.msgs=msgs;st.hands=hands;st.people=people;
+  const meNow=people.find(p=>p.id===st.me.id);if(meNow){st.me=meNow;if(!meNow.active){render();return}}
+  if(!st.dressLoaded){st.dressLoaded=true;DB.dressingNames().then(d=>{st.dress=d}).catch(()=>{st.dressLoaded=false})}
+  if(navigator.onLine)banner('');render();helpAlert();if(st.push===undefined||st.push===null){st.push='';checkPush()}
+}catch(e){banner('Data can’t be reached: '+(e.message||e),'warn')}}
+
+/* ---------------- shell ---------------- */
+function shell(){const r=route();const adm=isAdmin();
+  $('#top').innerHTML='<button id="backBtn" aria-label="Back">‹</button><div class="brand"><i></i><span>Kitchen Ops</span>'+(DB.mode==='demo'?'<span class="demo-tag">DEMO</span>':'')+'</div>'+
+    (st.me&&st.me.active?'<button id="homeBtn" aria-label="Home">⌂</button>'+(adm?'<button id="admBtn"'+(r.name==='admin'?' class="pri"':'')+'>Admin'+(helpOpen().length?' <span class="badge">🆘'+helpOpen().length+'</span>':'')+'</button>':''):'')+(st.me?'<button id="outBtn" title="Sign out">Out</button>':'');
+  $('#backBtn').onclick=()=>{if(st.navs>0){st.navs--;history.back()}else go('#/')};
+  if($('#homeBtn'))$('#homeBtn').onclick=()=>go('#/');
+  if($('#admBtn'))$('#admBtn').onclick=()=>go('#/admin');
+  if($('#outBtn'))$('#outBtn').onclick=async()=>{if(st.push==='on'){try{const reg=await navigator.serviceWorker.getRegistration();const sub=reg&&await reg.pushManager.getSubscription();if(sub){await DB.removePush(sub.endpoint);await sub.unsubscribe()}}catch(e){}}st.push=null;await DB.signOut();st.me=null;if(st.unsub)st.unsub();st.unsub=null;st.loadedDay=null;st.dressLoaded=false;go('#/')};
+  const sub=$('#subnav');
+  if(adm&&r.name==='admin'){const items=[['','Today'],['week','Week'],...(C.FEATURES&&C.FEATURES.repeating?[['repeat','Repeating']]:[]),['messages','Messages'],['people','People'],['stats','Times'],['qr','QR']];
+    const cur=r.a==='day'?'':r.a;sub.innerHTML=items.map(([k,l])=>'<a href="#/admin'+(k?'/'+k:'')+'"'+(cur===k?' aria-current="page"':'')+'>'+l+'</a>').join('');sub.hidden=false}
+  else sub.hidden=true;}
+
+/* keep typed text when the screen redraws */
+function keepInputs(fn){const kept={};document.querySelectorAll('#main [data-keep]').forEach(el=>{if(el.dataset.dirty)kept[el.id]=el.value});
+  const f=document.activeElement&&document.activeElement.id;fn();
+  for(const [id,v] of Object.entries(kept)){const el=document.getElementById(id);if(el){el.value=v;el.dataset.dirty=1}}
+  if(f){const el=document.getElementById(f);if(el&&el.matches('input,textarea'))el.focus()}}
+document.addEventListener('input',e=>{if(e.target.matches('[data-keep]'))e.target.dataset.dirty=1});
+
+/* ---------------- render ---------------- */
+async function render(){shell();const r=route();
+  if(!st.me)return renderLogin();
+  if(!st.me.active)return renderInactive();
+  if(r.name==='admin'&&!isAdmin()){go('#/');return}
+  if(r.name==='admin'){const sub=r.a||'';
+    if(sub===''||sub==='day'){const d=r.b||today();st.day=d;if(st.loadedDay!==d){await loadDay(d);return}return keepInputs(renderBoard)}
+    if(sub==='week')return renderWeek(r.b);
+    if(sub==='repeat')return renderRepeat();
+    if(sub==='messages')return keepInputs(renderMsgs);
+    if(sub==='people')return keepInputs(renderPeople);
+    if(sub==='stats')return renderStats();
+    if(sub==='qr')return renderQR();}
+  if(r.name==='task'){if(!st.loadedDay){await loadDay(today());return}if(!st.tasks.find(t=>t.id===r.a)&&st.loadedDay)return main().innerHTML='<div class="band"><div class="empty">Task not found on this day.</div></div>';return keepInputs(()=>renderTask(r.a))}
+  if(r.name==='handover')return keepInputs(renderHandover);
+  const d=r.name==='day'&&r.a?r.a:today();st.day=d;
+  if(st.loadedDay!==d){await loadDay(d);return}
+  keepInputs(renderHome);}
+
+/* ---------------- login ---------------- */
+function renderLogin(){
+  if(DB.mode==='demo'){const ppl=DB.demoPeople();
+    main().innerHTML='<div class="login"><h1>Who are you?</h1><p class="mute">Demo with fake data – nothing here is real. Tap a name to try the app as that person. <b>Iván Demo</b> is the admin.</p><div class="who">'+
+      ppl.map(p=>'<button data-demo="'+esc(p.id)+'">'+esc(p.name)+(p.is_admin?'<small>Admin</small>':'<small>Operator</small>')+'</button>').join('')+'</div><p style="margin-top:28px"><button id="resetDemo" class="ghost">Reset demo data</button></p></div>';
+    main().querySelectorAll('[data-demo]').forEach(b=>b.onclick=async()=>{st.me=await DB.demoLogin(b.dataset.demo);st.loadedDay=null;st.navs=0;render()});
+    $('#resetDemo').onclick=()=>{DB.resetDemo();toast('Demo data reset.')};return}
+  main().innerHTML='<div class="login"><h1>Sign in</h1><p class="mute">'+esc(C.KITCHEN_NAME)+' kitchen operations. Use the email and password your manager set up for you.</p><form id="lf"><label>Email<input type="email" id="em" autocomplete="username" required></label><label>Password<input type="password" id="pw" autocomplete="current-password" required></label><button class="pri" id="lb">Sign in</button><p id="lmsg" class="mute small" role="alert"></p></form></div>';
+  $('#lf').onsubmit=async e=>{e.preventDefault();$('#lb').disabled=true;$('#lmsg').textContent='';
+    try{st.me=await DB.signIn($('#em').value.trim(),$('#pw').value);st.loadedDay=null;render()}catch(x){$('#lmsg').textContent=/invalid/i.test(x.message)?'Invalid login credentials – check email and password, or ask your manager to reset it.':x.message;$('#lb').disabled=false}}}
+function renderInactive(){main().innerHTML='<div class="login"><h1>Not activated yet</h1><p>Your account isn’t activated yet. Ask your manager to activate <b>'+esc(st.me.email||'')+'</b> on the People page, then tap Try again.</p><div class="row"><button class="pri" id="again">Try again</button></div></div>';
+  $('#again').onclick=async()=>{st.me=await DB.session();render()}}
+
+/* ---------------- operator home ---------------- */
+function dayer(d,base){const t=today();return '<div class="dayer"><button data-day="'+addDays(d,-1)+'" aria-label="Previous day">‹</button><b>'+(d===t?'Today · ':'')+dayLabel(d)+'</b><button data-day="'+addDays(d,1)+'" aria-label="Next day">›</button></div>'+
+  (d!==t?'<div class="viewonly row between"><span>Looking at another day – view only.</span><button data-day="'+t+'">Back to today</button></div>':'')}
+function bindDayer(base){main().querySelectorAll('[data-day]').forEach(b=>b.onclick=()=>{const d=b.dataset.day;go(d===today()&&base==='#/day/'?'#/':base+d)})}
+
+function renderHome(){const d=st.day,ro=d!==today(),me=st.me.id;
+  const list=st.tasks.filter(t=>mine(t)||(open(t)&&t.status==='todo')||(t.worker===me)||(t.helper===me&&t.help_status==='sent'));
+  const byTime=(a,b)=>(a.ready_by?readyMs(a.date,a.ready_by):9e15)-(b.ready_by?readyMs(b.date,b.ready_by):9e15)||(a.sort||0)-(b.sort||0);
+  const urgent=list.filter(t=>t.urgent&&t.status!=='done').sort(byTime);
+  const running=list.filter(t=>!t.urgent&&(t.status==='doing'||t.status==='paused')).sort(byTime);
+  const todo=list.filter(t=>!t.urgent&&t.status==='todo').sort(byTime);
+  const done=list.filter(t=>t.status==='done').sort((a,b)=>(b.finished_at||'').localeCompare(a.finished_at||''));
+  const left=list.filter(t=>t.status!=='done').length;
+  const msgs=st.msgs.filter(m=>!m.show_until||m.show_until>=today());
+  const hand=st.hands.find(h=>Date.now()-Date.parse(h.created_at)<36*3600e3);
+  const asks=st.tasks.filter(t=>t.partner===me&&t.partner_status==='pending');
+  const warn=ro?[]:list.filter(t=>t.status!=='done'&&['late','soon'].includes(timing(t)));
+  let h='<div class="band">'+dayer(d)+'<h1>Hi '+esc((st.me.name||'').split(' ')[0])+'</h1><p class="mute" style="margin:0">'+left+' task'+(left===1?'':'s')+' to go</p>';
+  h+=msgs.map(m=>'<div class="card msg"><h3>📣 Team message</h3>'+esc(m.body).replace(/\n/g,'<br>')+'</div>').join('');
+  if(hand)h+='<div class="card hand"><h3>Handover from '+esc(pName(hand.author)||'last shift')+' · '+hm(hand.created_at)+'</h3>'+esc(hand.body).replace(/\n/g,'<br>')+'</div>';
+  if(!ro)h+=pushCard(isAdmin());
+  if(isAdmin()&&!ro)h+=helpCards();
+  h+=asks.map(t=>'<div class="card ask"><h3>Did you do this together?</h3><b>'+esc(pName(t.worker))+'</b> says you did <b>'+esc(t.item)+'</b> ('+qtyTxt(t)+') together.<div class="row" style="margin-top:10px"><button class="go" data-pa="accepted" data-id="'+t.id+'">Yes, confirm</button><button data-pa="declined" data-id="'+t.id+'">No</button></div></div>').join('');
+  if(warn.length)h+='<div class="card alert"><h3>⏰ Ready-by times</h3>'+warn.map(t=>esc(t.item)+' – '+(timing(t)==='late'?'<b>late</b> (was '+t.ready_by+')':'ready by <b>'+t.ready_by+'</b>')).join('<br>')+
+'</div>';
+  const sec=(title,arr,cls)=>arr.length?'<div class="sec '+(cls||'')+'">'+title+'</div><div class="rail">'+arr.map(t=>ticket(t,ro)).join('')+'</div>':'';
+  if(!list.length)h+='<div class="empty">Nothing for you on this day yet.</div>';
+  h+=sec('Urgent',urgent,'red')+sec('In progress',running)+sec('To do',todo)+sec('Done',done);
+  if(!ro)h+='<div style="margin-top:28px" class="row"><button id="handBtn">✍️ Write handover note</button></div>';
+  main().innerHTML=h+'</div>';bindDayer('#/day/');bindTickets();bindHelp();
+  if($('#handBtn'))$('#handBtn').onclick=()=>go('#/handover');
+  bindPush();
+  main().querySelectorAll('[data-pa]').forEach(b=>b.onclick=()=>upd(b.dataset.id,{partner_status:b.dataset.pa}).then(()=>toast(b.dataset.pa==='accepted'?'Confirmed – thanks!':'Noted – it counts for them only.')))}
+
+function ticket(t,ro){const me=st.me.id,b=st.busy.has(t.id)?' disabled':'',other=t.worker&&t.worker!==me;let a='';
+  const ph=(t.photos||[]).length,nt=t.op_note?1:0;
+  const helpB=t.help_status==='open'||t.status==='done'||other?'':'<button class="sm" data-a="help" data-id="'+t.id+'" aria-label="Ask for help">🆘 Help</button>';
+  const extra=helpB+'<button class="sm" data-open="'+t.id+'" aria-label="Notes and photos">📝'+(ph?' 📷'+ph:'')+'</button>';
+  const helping=t.helper===me&&t.assignee!==me&&t.worker!==me;
+  if(ro)a='<span class="pill '+t.status+'">'+({todo:'Not started',doing:'In progress',paused:'Paused',done:'Done'})[t.status]+'</span>'+(t.status==='done'?'<span class="mute small">'+esc(pName(t.worker))+'</span>':'');
+  else if(helping&&t.status!=='done')a='<span><b>You are helping '+esc(pName(t.worker||t.assignee))+'.</b> Work on it together – they tick it at the end and pick you in “Done with”.</span><button class="sm" data-open="'+t.id+'" aria-label="Notes and photos">📝</button>';
+  else if(t.status==='todo')a='<button class="pri" data-a="start" data-id="'+t.id+'"'+b+'>Start</button>'+(act(t)==='task'?'<button class="go" data-a="fin" data-id="'+t.id+'"'+b+'>Done</button>':'')+extra;
+  else if(t.status==='doing'&&other)a='<span class="mute">In progress · '+esc(pName(t.worker))+'</span>';
+  else if(t.status==='doing')a='<span class="clock" data-clock="'+t.id+'">'+fmtDur(elapsed(t))+'</span><button data-a="pause" data-id="'+t.id+'"'+b+'>Pause</button><button class="go" data-a="fin" data-id="'+t.id+'"'+b+'>Finish</button>'+extra;
+  else if(t.status==='paused'&&other)a='<span class="mute">Paused · '+esc(pName(t.worker))+'</span>';
+  else if(t.status==='paused')a='<span class="mute">Paused at '+fmtDur(elapsed(t))+'</span><button class="pri" data-a="start" data-id="'+t.id+'"'+b+'>Resume</button><button class="go" data-a="fin" data-id="'+t.id+'"'+b+'>Finish</button>'+extra;
+  else a='<span class="pill done">Done'+(act(t)==='dressing'?' · '+fmtNum(t.done_qty)+' cups':act(t)==='task'?'':' · '+fmtNum(t.done_qty)+' '+esc(t.unit||''))+' · '+hm(t.finished_at)+(other?' · '+esc(pName(t.worker)):'')+(t.partner?' · with '+esc(pName(t.partner))+(t.partner_status==='pending'?' (waiting)':t.partner_status==='declined'?' (declined)':''):'')+'</span>'+extra;
+  if(st.helping===t.id){
+    a='<div class="finish"><b>Ask for help with this task</b><label>Why?<select id="hr">'+['Too much for one person','Won’t make the ready-by time','Missing ingredient or equipment','Other'].map(x=>'<option>'+x+'</option>').join('')+'</select></label>'+
+      '<label>Note (optional)<input id="hn" placeholder="E.g. 4 kg left, need someone for 30 min"></label>'+
+      '<div class="row"><button class="pri" data-a="hsend" data-id="'+t.id+'"'+b+' style="flex:1;min-height:58px;font-size:18px">🆘 Send request</button><button data-a="cancel" style="min-height:58px">Back</button></div></div>'}
+  if(st.finishing===t.id){const isD=act(t)==='dressing',isT=act(t)==='task';
+    a='<div class="finish">'+(isT?'':'<label>'+(isD?'Cups filled':'How much did you make? ('+esc(t.unit||'')+')')+'<input type="number" inputmode="decimal" step="any" id="fq" value="'+esc(t.qty)+'"></label>')+
+      '<label>Done with<select id="fp"><option value="">Just me</option>'+activePeople().filter(p=>p.id!==me).map(p=>'<option value="'+p.id+'"'+(p.id===t.helper&&t.help_status==='sent'?' selected':'')+'>'+esc(p.name)+'</option>').join('')+'</select></label>'+
+      '<div class="row"><button class="go" data-a="conf" data-id="'+t.id+'"'+b+' style="flex:1;min-height:58px;font-size:18px">Confirm done</button><button data-a="cancel" style="min-height:58px">Back</button></div></div>'}
+  const meta=[t.urgent&&t.status!=='done'?'<span class="pill urgent">Urgent</span>':'',readyChip(t),open(t)?'<span class="pill">Open to anyone</span>':'',t.assignee&&t.assignee!==me&&!other?'<span class="pill">For '+esc(pName(t.assignee))+'</span>':'',helpChip(t)].join('');
+  return '<article class="tk '+t.status+(t.urgent?' urgent':'')+'"><div><h3>'+tag(t)+esc(t.item)+'</h3>'+(meta?'<div class="meta">'+meta+'</div>':'')+(t.note?'<div class="mute small" style="margin-top:4px">'+esc(t.note)+'</div>':'')+'</div><div class="qty">'+qtyTxt(t)+(act(t)==='dressing'?'<span class="sub">minimum</span>':'')+'</div><div class="acts">'+a+'</div></article>'}
+
+function bindTickets(){main().querySelectorAll('[data-a],[data-open]').forEach(b=>b.onclick=()=>{
+  if(b.dataset.open)return go('#/task/'+b.dataset.open);
+  const t=st.tasks.find(x=>x.id===b.dataset.id),a=b.dataset.a;
+  if(a==='start'&&t)startTask(t);else if(a==='pause'&&t)pauseTask(t);
+  else if(a==='fin'&&t){st.finishing=t.id;st.helping=null;render();setTimeout(()=>{const f=$('#fq');if(f){f.focus();f.select()}},30)}
+  else if(a==='conf'&&t){const f=$('#fq');const q=f?parseFloat(String(f.value).replace(',','.')):1;finishTask(t,q>0?q:(+t.qty||1),$('#fp').value||null)}
+  else if(a==='help'&&t){st.helping=t.id;st.finishing=null;render()}
+  else if(a==='hsend'&&t){const note=$('#hr').value+($('#hn').value.trim()?' – '+$('#hn').value.trim():'');st.helping=null;
+    upd(t.id,{help_status:'open',help_note:note,help_at:new Date().toISOString()}).then(()=>{toast('Help requested. Your manager gets a notification.');DB.notify({kind:'help',task_id:t.id})})}
+  else if(a==='cancel'){st.finishing=null;st.helping=null;render()}})}
+const helpChip=t=>t.status==='done'?'':t.help_status==='open'?'<span class="pill late">🆘 Help requested</span>':t.help_status==='sent'&&t.helper?'<span class="pill done">Help: '+esc(pName(t.helper))+'</span>':t.help_status==='sent'?'<span class="pill done">Help sent</span>':t.help_status==='closed'&&t.helper?'<span class="pill">Part given to '+esc(pName(t.helper))+'</span>':'';
+
+/* ---------------- task writes ---------------- */
+async function upd(id,patch){if(st.busy.has(id))return;st.busy.add(id);render();
+  try{const n=await DB.updateTask(id,patch);const i=st.tasks.findIndex(t=>t.id===id);if(i>=0)st.tasks[i]=n}catch(e){err(e)}
+  st.busy.delete(id);render()}
+async function startTask(t){const now=Date.now(),me=st.me.id;
+  const running=st.tasks.find(x=>x.status==='doing'&&x.worker===me&&x.id!==t.id);
+  if(running){const seg=(running.segments||[]).map(s=>({...s}));if(seg.length&&!seg[seg.length-1].e)seg[seg.length-1].e=now;await upd(running.id,{status:'paused',segments:seg})}
+  const seg=(t.segments||[]).map(s=>({...s}));seg.push({s:now});
+  await upd(t.id,{status:'doing',worker:me,started_at:t.started_at||new Date(now).toISOString(),segments:seg})}
+function pauseTask(t){const seg=(t.segments||[]).map(s=>({...s}));if(seg.length&&!seg[seg.length-1].e)seg[seg.length-1].e=Date.now();return upd(t.id,{status:'paused',segments:seg})}
+async function finishTask(t,qty,partner){const prev={status:t.status,segments:t.segments,finished_at:t.finished_at,minutes:t.minutes,done_qty:t.done_qty,worker:t.worker,partner:t.partner,partner_status:t.partner_status,started_at:t.started_at};
+  const now=Date.now();let seg=(t.segments||[]).map(s=>({...s}));if(!seg.length)seg=[{s:now,e:now}];if(!seg[seg.length-1].e)seg[seg.length-1].e=now;
+  const ms=seg.reduce((a,s)=>a+(s.e-s.s),0);st.finishing=null;
+  await upd(t.id,{status:'done',segments:seg,finished_at:new Date(now).toISOString(),started_at:t.started_at||new Date(seg[0].s).toISOString(),minutes:Math.round(ms/600)/100,done_qty:qty,worker:t.worker||st.me.id,partner:partner,partner_status:partner?'pending':null});
+  toast('Done: '+t.item,()=>upd(t.id,prev));
+  if(act(t)==='dressing'&&DB.mode==='live'&&C.NOTION_SYNC)setTimeout(()=>{const x=st.tasks.find(y=>y.id===t.id);if(!x||x.status==='done')DB.syncNotion().then(r=>{if(!r.ok)console.warn('Notion',r.msg)})},(C.UNDO_SECONDS+2)*1000)}
+
+/* ---------------- task detail: note + photos ---------------- */
+function renderTask(id){const t=st.tasks.find(x=>x.id===id);if(!t){main().innerHTML='<div class="band"><div class="empty">Loading…</div></div>';return}
+  const me=st.me.id,can=isAdmin()||(t.date>=addDays(today(),-1)&&t.date<=addDays(today(),1)&&(t.assignee===me||t.worker===me||t.partner===me||open(t)));
+  let h='<div class="band"><p class="mute small" style="margin:0">'+dayLabel(t.date)+'</p><h1>'+tag(t)+esc(t.item)+'</h1><p style="font-size:20px;font-weight:800;margin:0">'+qtyTxt(t)+'</p><div class="row" style="margin:8px 0">'+readyChip(t)+(t.urgent?'<span class="pill urgent">Urgent</span>':'')+'<span class="pill '+t.status+'">'+({todo:'Not started',doing:'In progress',paused:'Paused',done:'Done'})[t.status]+'</span>'+(t.worker?'<span class="pill">'+esc(pName(t.worker))+'</span>':'')+(t.partner?'<span class="pill">with '+esc(pName(t.partner))+' · '+esc(t.partner_status||'')+'</span>':'')+'</div>';
+  if(t.note)h+='<div class="card"><h3>From the manager</h3>'+esc(t.note)+'</div>';
+  h+='<h2>Your note</h2>'+(can?'<textarea id="opn" data-keep placeholder="E.g. only 6 kg peppers delivered">'+esc(t.op_note||'')+'</textarea><div class="row" style="margin-top:8px"><button class="pri" id="saveN">Save note</button></div>':'<p>'+(esc(t.op_note)||'<span class="mute">No note.</span>')+'</p>');
+  h+='<h2>Photos <span class="mute small">'+(t.photos||[]).length+'/3</span></h2><div class="photos" id="ph">'+(t.photos||[]).map((p,i)=>'<figure><img alt="Task photo '+(i+1)+'" data-ph="'+esc(p)+'">'+(can?'<button data-rmph="'+i+'" aria-label="Remove photo">✕</button>':'')+'</figure>').join('')+'</div>';
+  if(can&&(t.photos||[]).length<3)h+='<div class="row" style="margin-top:10px"><label class="row" style="font-weight:600"><span class="pri" style="display:inline-flex;align-items:center;min-height:48px;padding:0 18px;border-radius:10px;background:var(--red);color:#fff;cursor:pointer">📷 Add photo</span><input type="file" accept="image/*" capture="environment" id="phIn" hidden></label><span id="phMsg" class="mute small"></span></div>';
+  main().innerHTML=h+'</div>';
+  main().querySelectorAll('img[data-ph]').forEach(async im=>{try{im.src=await DB.photoUrl(im.dataset.ph)}catch(e){im.alt='Photo could not load'}});
+  if($('#saveN'))$('#saveN').onclick=async()=>{const v=$('#opn').value;delete $('#opn').dataset.dirty;await upd(t.id,{op_note:v});toast('Note saved.')};
+  main().querySelectorAll('[data-rmph]').forEach(b=>b.onclick=()=>{const p=[...t.photos];p.splice(+b.dataset.rmph,1);upd(t.id,{photos:p})});
+  if($('#phIn'))$('#phIn').onchange=async e=>{const f=e.target.files[0];if(!f)return;$('#phMsg').textContent='Uploading…';
+    try{const blob=await compress(f);const path=await DB.uploadPhoto(t.id,blob);await upd(t.id,{photos:[...(t.photos||[]),path].slice(0,3)});toast('Photo added.')}catch(x){$('#phMsg').textContent='Upload failed: '+x.message}}}
+function compress(file){return new Promise((ok,bad)=>{const img=new Image();img.onload=()=>{const m=1280,s=Math.min(1,m/Math.max(img.width,img.height));const c=document.createElement('canvas');c.width=Math.round(img.width*s);c.height=Math.round(img.height*s);c.getContext('2d').drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(img.src);c.toBlob(b=>b?ok(b):bad(new Error('Could not read photo')),'image/jpeg',.72)};img.onerror=()=>bad(new Error('Not an image'));img.src=URL.createObjectURL(file)})}
+
+/* ---------------- handover ---------------- */
+function renderHandover(){main().innerHTML='<div class="band"><h1>Handover note</h1><p class="mute">For the next shift. It shows at the top of their screen.</p><textarea id="hb" data-keep placeholder="What the next shift needs to know: what’s left, where things are, what’s broken…"></textarea><div class="row" style="margin-top:10px"><button class="pri" id="hs">Save handover</button></div>'+
+  (st.hands.length?'<h2>Recent</h2>'+st.hands.map(x=>'<div class="card hand"><h3>'+esc(pName(x.author))+' · '+dayLabel(x.date)+' '+hm(x.created_at)+'</h3>'+esc(x.body).replace(/\n/g,'<br>')+'</div>').join(''):'')+'</div>';
+  $('#hs').onclick=async()=>{const v=$('#hb').value.trim();if(!v)return;$('#hs').disabled=true;try{await DB.addHandover(v,today());delete $('#hb').dataset.dirty;$('#hb').value='';toast('Handover saved.');await refresh();go('#/')}catch(e){err(e);$('#hs').disabled=false}}}
+
+/* ================= ADMIN ================= */
+/* phone notifications (Web Push) – arrive with the app closed */
+const isIOS=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+const standalone=()=>{try{return matchMedia('(display-mode: standalone)').matches||navigator.standalone===true}catch(e){return false}};
+const b64u=s=>{const p='='.repeat((4-s.length%4)%4),b=atob((s+p).replace(/-/g,'+').replace(/_/g,'/'));return Uint8Array.from(b,c=>c.charCodeAt(0))};
+const hidePushKey='kitchenOps.pushHidden';
+const pushHidden=()=>{try{return localStorage.getItem(hidePushKey)==='1'}catch(e){return false}};
+async function pushState(){
+  if(DB.mode==='demo')return 'demo';if(!C.PUSH_PUBLIC_KEY)return 'nokey';
+  if(isIOS&&!standalone())return 'ios-install';
+  if(!('serviceWorker' in navigator)||!('PushManager' in window)||!('Notification' in window))return 'unsupported';
+  if(Notification.permission==='denied')return 'blocked';
+  try{const reg=await navigator.serviceWorker.getRegistration();const sub=reg&&await reg.pushManager.getSubscription();return sub?'on':'off'}catch(e){return 'off'}}
+async function checkPush(){const s=await pushState();if(s==='on'){try{const reg=await navigator.serviceWorker.getRegistration();const sub=await reg.pushManager.getSubscription();if(sub)await DB.savePush(sub)}catch(e){console.warn(e)}}
+  if(s!==st.push){st.push=s;render()}}
+async function enablePush(){try{
+  const perm=await Notification.requestPermission();if(perm!=='granted'){st.push=perm==='denied'?'blocked':'off';render();return toast('Notifications were not allowed.')}
+  const reg=await navigator.serviceWorker.ready;let sub=await reg.pushManager.getSubscription();
+  if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:b64u(C.PUSH_PUBLIC_KEY)});
+  await DB.savePush(sub);st.push='on';render();toast('Notifications are on for this phone.')}catch(e){err(e)}}
+function pushCard(admin){const s=st.push;if(!s||s==='on'||s==='nokey'||s==='unsupported')return'';if(!admin&&(pushHidden()||s==='demo'))return'';
+  const why=admin?'Get help requests on this phone, even when the app is closed.':'Get a message on this phone when your manager sends you to help someone.';
+  const body=s==='demo'?'In the real app, help requests arrive as phone notifications even when the app is closed. This demo can’t send them.'
+    :s==='ios-install'?why+' On iPhone, first add the app to the Home Screen (Safari → Share → Add to Home Screen), open it from the icon, then turn notifications on here.'
+    :s==='blocked'?'Notifications are blocked for this app. Allow them in the phone settings (or the browser’s site settings), then come back.'
+    :why;
+  return '<div class="card msg"><h3>🔔 Phone notifications</h3>'+body+(s==='off'?'<div class="row" style="margin-top:10px"><button class="pri" id="pushOn">Turn on notifications</button>'+(admin?'':'<button id="pushNo" class="ghost">Not now</button>')+'</div>':'')+'</div>'}
+function bindPush(){if($('#pushOn'))$('#pushOn').onclick=enablePush;if($('#pushNo'))$('#pushNo').onclick=()=>{try{localStorage.setItem(hidePushKey,'1')}catch(e){}render()}}
+
+/* help requests (admin) */
+const helpOpen=()=>st.tasks.filter(t=>t.help_status==='open'&&t.status!=='done');
+function helpCards(){const hs=helpOpen();if(!hs.length)return'';
+  return hs.map(t=>{const owner=t.worker||t.assignee;const ppl=activePeople().filter(p=>p.id!==owner).map(p=>{const cur=st.tasks.find(x=>x.worker===p.id&&x.status==='doing');return '<option value="'+p.id+'">'+esc(p.name)+(cur?' (busy: '+esc(cur.item)+')':'')+'</option>'}).join('');
+    return '<div class="card alert"><h3>🆘 '+esc(pName(owner)||'Someone')+' needs help · '+hm(t.help_at)+'</h3><b>'+tag(t)+esc(t.item)+'</b> '+qtyTxt(t)+(t.ready_by?' · ready by '+esc(t.ready_by):'')+'<div style="margin:6px 0">“'+esc(t.help_note||'')+'”</div>'+
+      '<div class="form" style="margin-top:8px"><label>Who helps?<select id="hw_'+t.id+'"><option value="">Choose a person…</option>'+ppl+'</select></label>'+(act(t)==='task'?'':'<label>Or give them part ('+esc(act(t)==='dressing'?'cups':t.unit||'')+')<input id="hq_'+t.id+'" type="number" step="any" inputmode="decimal" placeholder="e.g. '+fmtNum((+t.qty||0)/2)+'"></label>')+'</div>'+
+      '<div class="row" style="margin-top:10px"><button class="pri" data-hs="'+t.id+'">Send help</button>'+(act(t)==='task'?'':'<button data-hsplit="'+t.id+'">Give part as own task</button>')+'<button data-hno="'+t.id+'">No help needed</button></div></div>'}).join('')}
+function bindHelp(){const m=main();
+  m.querySelectorAll('[data-hs]').forEach(b=>b.onclick=async()=>{const id=b.dataset.hs,w=$('#hw_'+id).value;if(!w){banner('Choose who helps first.','warn');return}banner('');await upd(id,{help_status:'sent',helper:w});DB.notify({kind:'helper',task_id:id});toast(pName(w)+' is sent to help.')});
+  m.querySelectorAll('[data-hno]').forEach(b=>b.onclick=()=>upd(b.dataset.hno,{help_status:'closed'}));
+  m.querySelectorAll('[data-hsplit]').forEach(b=>b.onclick=async()=>{const id=b.dataset.hsplit,t=st.tasks.find(x=>x.id===id),w=$('#hw_'+id).value,q=parseFloat(String($('#hq_'+id).value).replace(',','.'));
+    if(!w){banner('Choose who helps first.','warn');return}if(!(q>0)||q>=+t.qty){banner('Enter a part smaller than '+fmtNum(t.qty)+' '+(t.unit||''),'warn');return}banner('');
+    try{await DB.insertTasks([{date:t.date,sort:(t.sort||0),item:t.item,qty:q,unit:t.unit,action:t.action,assignee:w,note:'Help for '+pName(t.worker||t.assignee),urgent:t.urgent,ready_by:t.ready_by}]);
+      await upd(id,{qty:Math.round((+t.qty-q)*1000)/1000,help_status:'closed',helper:w});toast(fmtNum(q)+' '+(t.unit||'')+' moved to '+pName(w)+'.');DB.notify({kind:'helper',task_id:id});refresh()}catch(e){err(e)}})}
+function helpAlert(){if(!isAdmin())return;if(!st.helpSeen){st.helpSeen=new Set()}
+  const fresh=[];for(const t of helpOpen()){const k=t.id+(t.help_at||'');if(st.helpSeen.has(k))continue;st.helpSeen.add(k);fresh.push((pName(t.worker||t.assignee)||'Someone')+' needs help: '+t.item)}
+  if(!fresh.length)return;toast('🆘 '+(fresh.length===1?fresh[0]:fresh.length+' help requests – see the red cards'));
+  for(const msg of fresh){try{if('Notification' in window&&Notification.permission==='granted')new Notification('Kitchen Operations',{body:msg})}catch(e){}}}
+function renderBoard(){const d=st.day,ts=st.tasks;
+  const n=ts.length,done=ts.filter(t=>t.status==='done').length,doing=ts.filter(t=>t.status==='doing'||t.status==='paused').length,late=ts.filter(t=>['late','donelate'].includes(timing(t))).length;
+  const mins=ts.reduce((a,t)=>a+elapsed(t),0)/60000;
+  let h='<div class="band"><div class="dayer"><button data-aday="'+addDays(d,-1)+'" aria-label="Previous day">‹</button><b>'+(d===today()?'Today · ':'')+dayLabel(d)+'</b><button data-aday="'+addDays(d,1)+'" aria-label="Next day">›</button></div>';
+  h+='<div class="row between"><h1>Prep board</h1><input type="date" id="dpick" value="'+d+'" aria-label="Pick a day"></div>';
+  h+='<div class="kpis">'+[['Tasks',n],['Done',done],['In progress',doing],['Late',late],['Complete',n?Math.round(done/n*100)+'%':'–'],['Minutes logged',Math.round(mins)]].map(k=>'<div class="kpi"><span class="small mute">'+k[0]+'</span><b>'+k[1]+'</b></div>').join('')+'</div>';
+  h+='<div class="bar" aria-label="Progress">'+(n?'<span style="width:'+done/n*100+'%;background:var(--green)"></span><span style="width:'+doing/n*100+'%;background:var(--amber)"></span>':'')+'</div><p class="small mute" style="margin:6px 0 0"><span style="color:var(--green)">■</span> done &nbsp;<span style="color:var(--amber)">■</span> in progress &nbsp;■ not started</p>';
+  const pp=activePeople().map(p=>{const m=ts.filter(t=>(t.worker||t.assignee)===p.id);if(!m.length)return'';const dn=m.filter(t=>t.status==='done').length,cur=m.find(t=>t.status==='doing');
+    return '<div class="pp"><b>'+esc(p.name)+'</b> <span class="mute small">'+dn+'/'+m.length+'</span><div class="bar"><span style="width:'+dn/m.length*100+'%;background:var(--green)"></span></div><div class="small '+(cur?'':'mute')+'">'+(cur?'Now: '+esc(cur.item)+' · <span data-clock="'+cur.id+'">'+fmtDur(elapsed(cur))+'</span>':dn===m.length?'All done':'Idle')+'</div></div>'}).join('');
+  const un=ts.filter(open).length;
+  h+='<h2>By person</h2><div class="ppl">'+(pp+(un?'<div class="pp"><b>Open to anyone</b><div class="small mute">'+un+' task'+(un>1?'s':'')+' not taken</div></div>':'')||'<p class="mute">No tasks yet for this day.</p>')+'</div>';
+  const nb=pushCard(true);
+  h=h.replace('<div class="row between"><h1>Prep board</h1>',nb+helpCards()+'<div class="row between"><h1>Prep board</h1>');
+  h+=dressBlock();
+  h+='<div class="row between"><h2>All tasks</h2><button class="pri" id="newT">+ New task</button></div>';
+  const opts=id=>'<option value="">Anyone</option>'+activePeople().map(p=>'<option value="'+p.id+'"'+(p.id===id?' selected':'')+'>'+esc(p.name)+'</option>').join('');
+  h+='<div class="scroll"><table class="stack" id="tbl"><thead><tr><th>Order</th><th>Task</th><th class="n">Qty</th><th>Assigned</th><th>Status</th><th class="n">Started</th><th class="n">Time</th><th class="n">min/unit</th><th></th></tr></thead><tbody>'+
+   ts.map((t,i)=>{const r=rate(t);const s={todo:'Not started',doing:'In progress',paused:'Paused',done:'Done'}[t.status];
+    return '<tr draggable="true" data-row="'+t.id+'"><td data-l="Order"><div class="btns"><span class="handle" title="Drag to reorder">⠿</span><button data-up="'+i+'" aria-label="Move up"'+(i?'':' disabled')+'>↑</button><button data-dn="'+i+'" aria-label="Move down"'+(i<ts.length-1?'':' disabled')+'>↓</button></div></td>'+
+    '<td data-l="Task"><select data-ty="'+t.id+'" aria-label="Type">'+Object.entries(ACT).map(([k,v])=>'<option value="'+k+'"'+(k===act(t)?' selected':'')+'>'+v+'</option>').join('')+'</select> <button class="ghost" data-edit="'+t.id+'" style="font-weight:800;text-align:left">'+esc(t.item)+'</button>'+
+      '<div class="meta" style="display:flex;gap:4px;flex-wrap:wrap">'+(t.urgent?'<span class="pill urgent">Urgent</span>':'')+readyChip(t)+(t.recurring_id?'<span class="pill">Repeats</span>':'')+helpChip(t)+(t.op_note?'<span class="pill" title="'+esc(t.op_note)+'">📝 note</span>':'')+((t.photos||[]).length?'<button class="ghost" data-open="'+t.id+'">📷 '+t.photos.length+'</button>':'')+(t.partner?'<span class="pill">with '+esc(pName(t.partner))+' ('+esc(t.partner_status)+')</span>':'')+'</div></td>'+
+    '<td data-l="Qty" class="n">'+(act(t)==='task'?'':esc(fmtNum(t.qty))+' '+esc(t.unit||''))+'</td>'+
+    '<td data-l="Assigned">'+(t.status==='todo'?'<select data-as="'+t.id+'" aria-label="Assigned to">'+opts(t.assignee)+'</select>':esc(pName(t.worker||t.assignee)))+'</td>'+
+    '<td data-l="Status"><span class="pill '+t.status+'">'+s+'</span></td><td data-l="Started" class="n">'+hm(t.started_at)+'</td>'+
+    '<td data-l="Time" class="n">'+(t.status==='todo'?'':t.status==='done'?fmtNum(t.minutes)+' min':'<span data-clock="'+t.id+'">'+fmtDur(elapsed(t))+'</span>')+'</td><td data-l="min/unit" class="n">'+(r?fmtNum(r):'')+'</td>'+
+    '<td data-l=""><div class="btns"><button data-dup="'+t.id+'" title="Duplicate" aria-label="Duplicate">⧉</button>'+(t.status==='done'?'<button data-reopen="'+t.id+'">Reopen</button>':'')+'<button data-del="'+t.id+'" aria-label="Delete task">✕</button></div></td></tr>'}).join('')+'</tbody></table></div>';
+  if(!ts.length)h+='<div class="empty">No tasks for '+dayLabel(d)+' yet. Paste the prep below.</div>';
+  h+='<h2>Paste the prep</h2><p class="small mute" style="margin-top:0">One task per line: <b>quantity · ingredient · person</b>. Paste from Excel (columns in that order, a unit column is fine), use <b>|</b> between fields, or type it: <i>8 kg Red pepper brunoise Ana</i>. Add <b>cook</b> for cooking tasks (<i>10 kg Red bell pepper cook Ana</i>). No unit or <b>pcs</b> = pieces. <b>cups</b>, the word <b>dressing</b> or a known dressing name = dressing in cups (minimum to fill). Add <b>!</b> for urgent and <b>@10:30</b> for ready-by. Person is optional: full name, first name, last name or initials.</p>'+
+    '<textarea id="paste" data-keep placeholder="8 kg | Red pepper brunoise | Ana\n5 kg Red onion julienne Ben\n10 kg Red bell pepper cook Chen @10:30 !\n140 Peanut dressing Dara"></textarea><div class="row" style="margin-top:10px"><button class="pri" id="addBtn">Add to '+dayLabel(d)+'</button><span id="addMsg" class="small mute">'+esc(st.addMsg||'')+'</span></div></div>';
+  main().innerHTML=h;bindBoard()}
+
+function dressBlock(){const ds=st.tasks.filter(t=>act(t)==='dressing');if(!ds.length)return'';
+  const made=ds.filter(t=>t.status==='done').reduce((a,t)=>a+(+t.done_qty||0),0),min=ds.reduce((a,t)=>a+(+t.qty||0),0);
+  return '<h2>Dressings <span class="small mute">'+fmtNum(made)+' cups filled · min '+fmtNum(min)+'</span></h2><div class="scroll"><table class="stack"><thead><tr><th>Dressing</th><th class="n">Min cups</th><th class="n">Cups filled</th><th>Status</th><th>Notion stock</th></tr></thead><tbody>'+
+  ds.map(t=>{const d=t.status==='done',q=+t.done_qty||0;return '<tr><td data-l="Dressing"><b>'+esc(t.item)+'</b></td><td data-l="Min cups" class="n">'+fmtNum(t.qty)+'</td><td data-l="Cups filled" class="n">'+(d?'<b>'+fmtNum(q)+'</b>'+(q<+t.qty?' <span class="pill paused">below min</span>':''):'')+'</td><td data-l="Status"><span class="pill '+t.status+'">'+({todo:'Not started',doing:'In progress',paused:'Paused',done:'Done'})[t.status]+'</span></td><td data-l="Notion" class="small">'+(t.synced?'<span class="pill done">'+esc(t.notion_date||'')+' added ✓</span>':t.sync_error?'<span class="pill paused">'+esc(t.sync_error)+'</span>':d?'Waiting to send':'<span class="mute">–</span>')+'</td></tr>'}).join('')+'</tbody></table></div>'+
+  (C.NOTION_SYNC?'<div class="row" style="margin-top:10px"><button id="syncBtn">Send dressings to Notion now</button><span class="small mute">Cups filled go to “Produced (actual)” in the Dressing Stock Log, on the next working day’s row.</span></div>':'')}
+
+function bindBoard(){const m=main();bindHelp();bindPush();
+  m.querySelectorAll('[data-aday]').forEach(b=>b.onclick=()=>go('#/admin/day/'+b.dataset.aday));
+  $('#dpick').onchange=e=>{if(e.target.value)go('#/admin/day/'+e.target.value)};
+  $('#newT').onclick=()=>taskDialog(null);
+  m.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>taskDialog(st.tasks.find(t=>t.id===b.dataset.edit)));
+  m.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>go('#/task/'+b.dataset.open));
+  m.querySelectorAll('[data-as]').forEach(s=>s.onchange=()=>upd(s.dataset.as,{assignee:s.value||null}).then(()=>DB.notify({kind:'tasks',mode:'new',task_ids:[s.dataset.as]})));
+  m.querySelectorAll('[data-ty]').forEach(s=>s.onchange=()=>setType(st.tasks.find(t=>t.id===s.dataset.ty),s.value));
+  m.querySelectorAll('[data-dup]').forEach(b=>b.onclick=async()=>{const t=st.tasks.find(x=>x.id===b.dataset.dup);const max=Math.max(0,...st.tasks.map(x=>x.sort||0));
+    try{const nw=await DB.insertTasks([{date:t.date,sort:max+1,item:t.item,qty:t.qty,unit:t.unit,action:t.action,assignee:t.assignee,note:t.note,urgent:t.urgent,ready_by:t.ready_by}]);toast('Duplicated: '+t.item);DB.notify({kind:'tasks',mode:'new',task_ids:nw.map(x=>x.id)});refresh()}catch(e){err(e)}});
+  m.querySelectorAll('[data-reopen]').forEach(b=>b.onclick=()=>{const t=st.tasks.find(x=>x.id===b.dataset.reopen);upd(t.id,{status:'paused'}).then(()=>DB.notify({kind:'tasks',mode:'updated',task_ids:[t.id],detail:t.item+' was reopened'}))});
+  m.querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{if(!b.dataset.sure){b.dataset.sure=1;b.textContent='Sure?';setTimeout(()=>{b.textContent='✕';delete b.dataset.sure},3000);return}
+    const t=st.tasks.find(x=>x.id===b.dataset.del);try{await DB.deleteTask(t.id);toast('Deleted: '+t.item+' (kept in history)');refresh()}catch(e){err(e)}});
+  m.querySelectorAll('[data-up],[data-dn]').forEach(b=>b.onclick=()=>{const i=+(b.dataset.up??b.dataset.dn),j=b.dataset.up!=null?i-1:i+1;const arr=[...st.tasks];[arr[i],arr[j]]=[arr[j],arr[i]];reorder(arr)});
+  let drag=null;m.querySelectorAll('tr[data-row]').forEach(tr=>{
+    tr.addEventListener('dragstart',e=>{drag=tr.dataset.row;tr.classList.add('dragging');e.dataTransfer.effectAllowed='move';try{e.dataTransfer.setData('text/plain',drag)}catch(x){}});
+    tr.addEventListener('dragend',()=>{tr.classList.remove('dragging');m.querySelectorAll('tr.over').forEach(x=>x.classList.remove('over'))});
+    tr.addEventListener('dragover',e=>{if(!drag)return;e.preventDefault();m.querySelectorAll('tr.over').forEach(x=>x.classList.remove('over'));tr.classList.add('over')});
+    tr.addEventListener('drop',e=>{e.preventDefault();if(!drag||drag===tr.dataset.row)return;const arr=st.tasks.filter(t=>t.id!==drag);const at=arr.findIndex(t=>t.id===tr.dataset.row);arr.splice(at,0,st.tasks.find(t=>t.id===drag));drag=null;reorder(arr)})});
+  if($('#syncBtn'))$('#syncBtn').onclick=async()=>{$('#syncBtn').disabled=true;const r=await DB.syncNotion(true);if(r.msg)toast(r.msg);if(!r.ok)banner(r.msg,'warn');await refresh()};
+  $('#addBtn').onclick=addPaste;$('#paste').addEventListener('input',()=>{st.addMsg=''})}
+
+async function reorder(arr){const ch=[];arr.forEach((t,i)=>{if(t.sort!==i+1){ch.push([t.id,i+1]);t.sort=i+1}});st.tasks=arr;render();
+  try{for(const [id,s] of ch)await DB.updateTask(id,{sort:s})}catch(e){err(e)}refresh()}
+async function setType(t,a){if(!t||a===act(t))return;const p={action:a},k=t.item.trim().toLowerCase();
+  if(a==='dressing'){p.unit='cups';if(!isDress(k)){st.dress.push(k);DB.setDressingName(k,true).catch(err)}}
+  else{if(act(t)==='dressing'){if(CUPS.test(t.unit||''))p.unit='pcs';st.dress=st.dress.filter(x=>x!==k);DB.setDressingName(k,false).catch(err)}if(a==='pcs'&&!t.unit)p.unit='pcs';if(a==='task')p.unit=''}
+  await upd(t.id,p)}
+
+/* paste parser – same rules as the first Prep Tracker */
+const keys=p=>{const n=(p.name||'').toLowerCase().trim(),parts=n.split(/\s+/);return [...new Set([n,parts[0],parts[parts.length-1],(p.initials||'').toLowerCase()].filter(Boolean))]};
+const findP=s=>{s=s.toLowerCase().trim().replace(/\s+/g,' ');if(!s)return null;return activePeople().find(p=>keys(p).includes(s))||null};
+function parseLine(l){let qty=0,unit='',item='',who='',nt='',action='',urgent=false,ready=null;
+  const U2=/^(kg|g|gr|l|lt|ml|pcs|pc|uds|ud|stk|x|cups?|trays?|gn)$/i;
+  l=l.replace(/@\s*(\d{1,2})[:.h](\d{2})/,(x,a,b)=>{ready=String(a).padStart(2,'0')+':'+b;return' '}).trim();
+  if(/(^|\s)!(\s|$)|!$/.test(l)){urgent=true;l=l.replace(/(^|\s)!+(?=\s|$)/g,' ').replace(/!+$/,'').trim()}
+  if(l.includes('|')||l.includes('\t')){let p=(l.includes('|')?l.split('|'):l.split('\t')).map(x=>x.trim());
+    if(p.some(x=>/^cook$/i.test(x))){action='cook';p=p.filter(x=>!/^cook$/i.test(x))}
+    const m=(p[0]||'').match(/^([\d.,]+)\s*([a-zA-Z]+)?$/);
+    if(m){qty=parseFloat(m[1].replace(',','.'))||0;if(m[2])unit=m[2];else if(U2.test(p[1]||'')){unit=p[1];p.splice(1,1)}}else p.unshift('');
+    item=p[1]||'';who=p[2]||'';nt=p[3]||'';if(CK.test(item)){action='cook';item=item.replace(CK,' ')}}
+  else{let s=l;if(CK.test(s)){action='cook';s=s.replace(CK,' ').replace(/\s+/g,' ').trim()}
+    const m=s.match(/^([\d.,]+)\s*([a-zA-Z]+\b)?\s+(.+)$/);
+    if(m&&(!m[2]||U2.test(m[2]))){qty=parseFloat(m[1].replace(',','.'))||0;if(m[2])unit=m[2];item=m[3]}
+    else if(m){qty=parseFloat(m[1].replace(',','.'))||0;item=m[2]+' '+m[3]}else item=s;
+    const low=item.toLowerCase();let hit=null;
+    for(const p of activePeople())for(const k of keys(p))if(low.endsWith(' '+k)&&(!hit||k.length>hit.k.length))hit={p,k};
+    if(hit){who=hit.p.name;item=item.slice(0,-hit.k.length).trim()}}
+  item=item.replace(/\s+/g,' ').trim();
+  if(!action){if(CUPS.test(unit)||DR.test(item)||(!unit&&isDress(item)))action='dressing';else if(!qty&&!unit)action='task';else if(!unit||PCS.test(unit))action='pcs';else action='cut'}
+  if(action==='dressing')unit='cups';else if(action==='pcs'&&!unit)unit='pcs';
+  return {qty,unit,item,who,nt,action,urgent,ready}}
+async function addPaste(){const lines=$('#paste').value.split(/\r?\n/).map(l=>l.trim()).filter(Boolean);if(!lines.length)return;
+  $('#addBtn').disabled=true;const base=Math.max(0,...st.tasks.map(t=>t.sort||0));const rows=[],unknown=[];
+  for(const l of lines){const x=parseLine(l);if(!x.item)continue;let assignee=null;
+    if(x.who){const p=findP(x.who);if(p)assignee=p.id;else unknown.push(x.who)}
+    if(x.action==='dressing'&&!isDress(x.item)){st.dress.push(x.item.toLowerCase());DB.setDressingName(x.item,true).catch(console.warn)}
+    rows.push({date:st.day,sort:base+rows.length+1,item:x.item,qty:x.qty,unit:x.unit,action:x.action,assignee,note:x.nt,urgent:x.urgent,ready_by:x.ready})}
+  try{const nw=await DB.insertTasks(rows);DB.notify({kind:'tasks',mode:'new',task_ids:nw.map(x=>x.id)});$('#paste').value='';delete $('#paste').dataset.dirty;
+    st.addMsg=rows.length+' task'+(rows.length===1?'':'s')+' added.'+(unknown.length?' Not in the team (left open to anyone): '+[...new Set(unknown)].join(', '):'');await refresh()}catch(e){err(e)}
+  const b=$('#addBtn');if(b)b.disabled=false}
+
+/* what changed, in plain words, for the "Prep updated" notification */
+function changeText(a,b){const u=x=>x.action==='dressing'?'cups':(x.unit||''),parts=[];
+  if(b.item!==a.item)parts.push('now “'+b.item+'”');
+  if(+b.qty!==+a.qty||u(b)!==u(a))parts.push('quantity '+fmtNum(a.qty)+' → '+fmtNum(b.qty)+' '+u(b));
+  if((b.ready_by||'')!==(a.ready_by||''))parts.push(b.ready_by?'ready by '+b.ready_by:'no ready-by time');
+  if(!!b.urgent!==!!a.urgent)parts.push(b.urgent?'now URGENT':'no longer urgent');
+  if(b.date!==a.date)parts.push('moved to '+dayLabel(b.date));
+  if((b.note||'')!==(a.note||''))parts.push('note: '+b.note);
+  if(b.action!==a.action)parts.push('type '+ACT[b.action]);
+  return parts.length?a.item+': '+parts.join(', '):''}
+
+/* task + repeating dialog */
+function taskDialog(t,rec){const dlg=$('#dlg');const isNew=!t;t=t||{item:'',qty:'',unit:'kg',action:'cut',assignee:null,ready_by:null,urgent:false,note:'',date:st.day,days:[...C.PREP_DAYS],active:true};
+  const ppl='<option value="">Anyone</option>'+activePeople().map(p=>'<option value="'+p.id+'"'+(p.id===t.assignee?' selected':'')+'>'+esc(p.name)+'</option>').join('');
+  dlg.innerHTML='<form class="in" method="dialog" id="tf"><h2>'+(rec?(isNew?'New repeating task':'Edit repeating task'):(isNew?'New task':'Edit task'))+'</h2><div class="form">'+
+   '<label class="wide">Task<input id="f_item" required value="'+esc(t.item)+'"></label>'+
+   '<label>Type<select id="f_act">'+Object.entries(ACT).map(([k,v])=>'<option value="'+k+'"'+(k===act(t)?' selected':'')+'>'+v+'</option>').join('')+'</select></label>'+
+   '<label>Quantity<input id="f_qty" type="number" step="any" inputmode="decimal" value="'+esc(t.qty)+'"></label>'+
+   '<label>Unit<input id="f_unit" value="'+esc(t.unit||'')+'" placeholder="kg, l, pcs, cups"></label>'+
+   '<label>Person<select id="f_who">'+ppl+'</select></label>'+
+   '<label>Ready by<input id="f_rb" type="time" value="'+esc(t.ready_by||'')+'"></label>'+
+   (rec?'':'<label>Day<input id="f_date" type="date" value="'+esc(t.date)+'"></label>')+
+   '<label class="chk"><input type="checkbox" id="f_urg"'+(t.urgent?' checked':'')+'> Urgent</label>'+
+   (rec?'<div class="wide"><b>Days</b><div class="row small" style="margin:6px 0"><button type="button" data-q="prep">Prep days</button><button type="button" data-q="all">Daily</button><button type="button" data-q="wk">Mon–Fri</button><button type="button" data-q="none">Clear</button></div><div class="days">'+[1,2,3,4,5,6,0].map(i=>'<label><input type="checkbox" value="'+i+'"'+((t.days||[]).includes(i)?' checked':'')+'>'+U.DOW[i]+'</label>').join('')+'</div></div><label class="chk"><input type="checkbox" id="f_on"'+(t.active!==false?' checked':'')+'> Active</label>':'')+
+   '<label class="wide">Note for the operator<input id="f_note" value="'+esc(t.note||'')+'"></label></div>'+
+   '<div class="row" style="margin-top:16px"><button class="pri" value="ok" id="f_ok">Save</button><button value="cancel" formnovalidate>Cancel</button></div></form>';
+  dlg.querySelectorAll('[data-q]').forEach(b=>b.onclick=()=>{const q=b.dataset.q,set=q==='prep'?C.PREP_DAYS:q==='all'?[0,1,2,3,4,5,6]:q==='wk'?[1,2,3,4,5]:[];dlg.querySelectorAll('.days input').forEach(c=>c.checked=set.includes(+c.value))});
+  $('#f_act').onchange=e=>{const v=e.target.value;if(v==='dressing')$('#f_unit').value='cups';else if(v==='pcs')$('#f_unit').value='pcs';else if(v==='task')$('#f_unit').value=''};
+  dlg.onclose=async()=>{if(dlg.returnValue!=='ok')return;
+    const o={item:$('#f_item').value.trim(),action:$('#f_act').value,qty:parseFloat(String($('#f_qty').value).replace(',','.'))||0,unit:$('#f_unit').value.trim(),assignee:$('#f_who').value||null,ready_by:$('#f_rb').value||null,urgent:$('#f_urg').checked,note:$('#f_note').value.trim()};
+    if(!o.item)return;if(o.action==='dressing'){o.unit='cups';if(!isDress(o.item)){st.dress.push(o.item.toLowerCase());DB.setDressingName(o.item,true).catch(console.warn)}}
+    try{if(rec){o.days=[...dlg.querySelectorAll('.days input:checked')].map(c=>+c.value);o.active=$('#f_on').checked;if(t.id)o.id=t.id;else o.sort=0;await DB.saveRecurring(o);toast('Repeating task saved. It appears on matching days from today.');renderRepeat()}
+      else{o.date=$('#f_date').value||st.day;if(isNew){o.sort=Math.max(0,...st.tasks.map(x=>x.sort||0))+1;const nw=await DB.insertTasks([o]);DB.notify({kind:'tasks',mode:'new',task_ids:nw.map(x=>x.id)})}
+        else{await DB.updateTask(t.id,o);const d=changeText(t,o);
+          if(o.assignee&&o.assignee!==t.assignee)DB.notify({kind:'tasks',mode:'new',task_ids:[t.id]});else if(d)DB.notify({kind:'tasks',mode:'updated',task_ids:[t.id],detail:d})}toast(isNew?'Task added.':'Task saved.');refresh()}}catch(e){err(e)}};
+  dlg.returnValue='';dlg.showModal();setTimeout(()=>$('#f_item').focus(),30)}
+
+/* ---------------- week ---------------- */
+async function renderWeek(start){const t=today();if(!start){const d=new Date(t+'T12:00:00');d.setDate(d.getDate()-((d.getDay()+6)%7));start=U.ymd(d)}
+  const days=[...Array(7)].map((_,i)=>addDays(start,i));main().innerHTML='<div class="band"><p class="mute">Loading week…</p></div>';
+  let ts=[];try{ts=await DB.tasksRange(days[0],days[6])}catch(e){main().innerHTML='<div class="band"><div class="empty">Could not load: '+esc(e.message)+'</div></div>';return}
+  const cell=arr=>{if(!arr.length)return'<span class="mute">–</span>';const dn=arr.filter(x=>x.status==='done').length,past=arr[0].date<t,miss=arr.length-dn;return past&&miss?'<span class="cell-miss" title="'+miss+' missed">'+dn+'/'+arr.length+'</span>':dn+'/'+arr.length};
+  const rows=activePeople().map(p=>({name:p.name,f:x=>(x.worker||x.assignee)===p.id})).concat([{name:'Open to anyone',f:x=>!x.worker&&!x.assignee}]);
+  let h='<div class="band"><div class="dayer"><button data-wk="'+addDays(start,-7)+'" aria-label="Previous week">‹</button><b>Week of '+dayLabel(start)+'</b><button data-wk="'+addDays(start,7)+'" aria-label="Next week">›</button></div><div class="row between"><h1>Week check</h1><button id="csvBtn">⬇ Download CSV</button></div><p class="mute small" style="margin-top:0">Done / total tasks per day. <span class=\"cell-miss\">Red</span> = something was not done on a past day.</p>';
+  h+='<div class="scroll"><table class="grid-week"><thead><tr><th></th>'+days.map(d=>'<th>'+U.DOW[U.dow(d)]+'<br><span class="small">'+d.slice(8)+'.'+d.slice(5,7)+'</span></th>').join('')+'</tr></thead><tbody>'+
+    rows.map(r=>{const any=ts.some(r.f);return any?'<tr><td><b>'+esc(r.name)+'</b></td>'+days.map(d=>'<td>'+cell(ts.filter(x=>x.date===d&&r.f(x)))+'</td>').join('')+'</tr>':''}).join('')+
+    '<tr><td><b>All</b></td>'+days.map(d=>'<td><b>'+cell(ts.filter(x=>x.date===d))+'</b></td>').join('')+'</tr>'+
+    '<tr><td>Late</td>'+days.map(d=>{const n=ts.filter(x=>x.date===d&&['late','donelate'].includes(timing(x))).length;return '<td>'+(n?'<span class="cell-miss">'+n+'</span>':'<span class="mute">0</span>')+'</td>'}).join('')+'</tr></tbody></table></div>';
+  if(!ts.length)h+='<div class="empty">No tasks this week.</div>';
+  main().innerHTML=h+'</div>';
+  main().querySelectorAll('[data-wk]').forEach(b=>b.onclick=()=>go('#/admin/week/'+b.dataset.wk));
+  $('#csvBtn').onclick=()=>{const head=['date','task','type','quantity','unit','assigned','done_by','done_with','with_status','status','ready_by','finished','late','minutes','done_qty','urgent','manager_note','operator_note'];
+    const q=v=>'"'+String(v??'').replace(/"/g,'""')+'"';
+    const lines=[head.join(',')].concat(ts.map(x=>[x.date,x.item,ACT[act(x)],x.qty,x.unit,pName(x.assignee),pName(x.worker),pName(x.partner),x.partner_status,x.status,x.ready_by,x.finished_at?x.finished_at.slice(0,16).replace('T',' '):'',['late','donelate'].includes(timing(x))?'yes':'',x.minutes,x.done_qty,x.urgent?'yes':'',x.note,x.op_note].map(q).join(',')));
+    const blob=new Blob(['﻿'+lines.join('\n')],{type:'text/csv'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='prep-week-'+days[0]+'.csv';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),2000)}}
+
+/* ---------------- repeating ---------------- */
+async function renderRepeat(){let rs=[];try{rs=await DB.recurring()}catch(e){return err(e)}
+  const dl=d=>{const s=[...d].sort().join(',');return s==='0,1,2,3,4,5,6'?'Daily':s===[...C.PREP_DAYS].sort().join(',')?'Prep days':s==='1,2,3,4,5'?'Mon–Fri':[1,2,3,4,5,6,0].filter(i=>d.includes(i)).map(i=>U.DOW[i]).join(' + ')||'No days'};
+  main().innerHTML='<div class="band"><div class="row between"><h1>Repeating tasks</h1><button class="pri" id="newR">+ New repeating task</button></div><p class="mute" style="margin-top:0">Cleaning, checks and prep that come back on the same days. They are added to each matching day automatically (from today on). One-off tasks for a specific day and person: use <b>+ New task</b> on the Today board.</p>'+
+   (rs.length?'<div class="scroll"><table class="stack"><thead><tr><th>Task</th><th>Days</th><th class="n">Qty</th><th>Person</th><th>Ready by</th><th></th></tr></thead><tbody>'+rs.map(r=>'<tr'+(r.active?'':' style="opacity:.5"')+'><td data-l="Task">'+tag(r)+'<b>'+esc(r.item)+'</b>'+(r.urgent?' <span class="pill urgent">Urgent</span>':'')+(r.active?'':' <span class="pill">Paused</span>')+'</td><td data-l="Days">'+dl(r.days||[])+'</td><td data-l="Qty" class="n">'+(act(r)==='task'?'':fmtNum(r.qty)+' '+esc(r.unit||''))+'</td><td data-l="Person">'+esc(pName(r.assignee)||'Anyone')+'</td><td data-l="Ready by">'+esc(r.ready_by||'')+'</td><td data-l=""><div class="btns"><button data-er="'+r.id+'">Edit</button><button data-dr="'+r.id+'" aria-label="Delete">✕</button></div></td></tr>').join('')+'</tbody></table></div>':'<div class="empty">No repeating tasks yet.</div>')+'</div>';
+  $('#newR').onclick=()=>taskDialog(null,true);
+  main().querySelectorAll('[data-er]').forEach(b=>b.onclick=()=>taskDialog(rs.find(r=>r.id===b.dataset.er),true));
+  main().querySelectorAll('[data-dr]').forEach(b=>b.onclick=async()=>{if(!b.dataset.sure){b.dataset.sure=1;b.textContent='Sure?';setTimeout(()=>{b.textContent='✕';delete b.dataset.sure},3000);return}try{await DB.deleteRecurring(b.dataset.dr);toast('Repeating task removed. Tasks already on the list stay.');renderRepeat()}catch(e){err(e)}})}
+
+/* ---------------- messages ---------------- */
+function renderMsgs(){const t=today();
+  main().innerHTML='<div class="band"><h1>Team messages</h1><p class="mute" style="margin-top:0">Shown at the top of everyone’s screen until the date you pick.</p><textarea id="mb" data-keep placeholder="E.g. New menu starts Friday – check the new labels."></textarea><div class="row" style="margin-top:8px"><label class="row">Show until <input type="date" id="mu" value="'+addDays(t,2)+'"></label><button class="pri" id="ms">Post message</button></div>'+
+   '<h2>Messages</h2>'+(st.msgs.length?st.msgs.map(m=>'<div class="card msg"><div class="row between"><span class="small mute">'+dayLabel(m.created_at.slice(0,10))+' · until '+(m.show_until?dayLabel(m.show_until):'–')+(m.show_until&&m.show_until<t?' · <b>ended</b>':'')+'</span><button data-dm="'+m.id+'" aria-label="Delete message">✕</button></div>'+esc(m.body).replace(/\n/g,'<br>')+'</div>').join(''):'<div class="empty">No messages.</div>')+'</div>';
+  $('#ms').onclick=async()=>{const v=$('#mb').value.trim();if(!v)return;try{await DB.addMessage(v,$('#mu').value||null);DB.notify({kind:'message',text:v});$('#mb').value='';delete $('#mb').dataset.dirty;toast('Message posted.');await refresh()}catch(e){err(e)}};
+  main().querySelectorAll('[data-dm]').forEach(b=>b.onclick=async()=>{try{await DB.deleteMessage(b.dataset.dm);await refresh()}catch(e){err(e)}})}
+
+/* ---------------- people ---------------- */
+function renderPeople(){const ps=[...st.people].sort((a,b)=>(a.active-b.active)||a.name.localeCompare(b.name));
+  main().innerHTML='<div class="band"><h1>People</h1><p class="mute" style="margin-top:0">New accounts start <b>inactive</b> and see nothing until you activate them. '+(DB.mode==='demo'?'In the live app you add people in Supabase (Authentication → Users → Add user, any email works).':'To add someone: Supabase → Authentication → Users → <b>Add user</b> (any email, tick Auto confirm), then activate them here.')+'</p>'+
+   (DB.mode==='demo'?'<div class="row"><input id="nn" placeholder="Name" data-keep><input id="ne" placeholder="Email" data-keep><button id="na">Add demo person</button></div>':'')+
+   '<div class="scroll"><table class="stack"><thead><tr><th>Name</th><th>Initials</th><th>Email</th><th>Active</th><th>Admin</th><th></th></tr></thead><tbody>'+
+   ps.map(p=>'<tr><td data-l="Name"><input id="pn_'+p.id+'" data-keep value="'+esc(p.name)+'" aria-label="Name"></td><td data-l="Initials"><input id="pi_'+p.id+'" data-keep value="'+esc(p.initials||'')+'" style="width:70px" aria-label="Initials"></td><td data-l="Email" class="small">'+esc(p.email||'')+'</td>'+
+     '<td data-l="Active"><label class="chk"><input type="checkbox" data-pa="'+p.id+'"'+(p.active?' checked':'')+(p.id===st.me.id?' disabled':'')+'> '+(p.active?'Active':'<b style="color:var(--red)">Inactive</b>')+'</label></td>'+
+     '<td data-l="Admin"><label class="chk"><input type="checkbox" data-pad="'+p.id+'"'+(p.is_admin?' checked':'')+(p.id===st.me.id?' disabled':'')+'> Admin</label></td><td data-l=""><button data-ps="'+p.id+'">Save</button></td></tr>').join('')+'</tbody></table></div></div>';
+  const save=async(id,patch)=>{try{await DB.updateProfile(id,patch);toast('Saved.');await refresh()}catch(e){err(e)}};
+  main().querySelectorAll('[data-pa]').forEach(c=>c.onchange=()=>save(c.dataset.pa,{active:c.checked}));
+  main().querySelectorAll('[data-pad]').forEach(c=>c.onchange=()=>save(c.dataset.pad,{is_admin:c.checked}));
+  main().querySelectorAll('[data-ps]').forEach(b=>b.onclick=()=>{const id=b.dataset.ps;['pn_','pi_'].forEach(k=>{const el=$('#'+k+id);if(el)delete el.dataset.dirty});save(id,{name:$('#pn_'+id).value.trim(),initials:$('#pi_'+id).value.trim().toUpperCase()})});
+  if($('#na'))$('#na').onclick=async()=>{const n=$('#nn').value.trim();if(!n)return;await DB.addDemoProfile(n,$('#ne').value.trim()||n.toLowerCase().replace(/\s+/g,'.')+'@example.com');['nn','ne'].forEach(i=>{$('#'+i).value='';delete $('#'+i).dataset.dirty});await refresh()}}
+
+/* ---------------- times (admin only) ---------------- */
+let statRows=[];
+async function renderStats(){main().innerHTML='<div class="band"><h1>Who takes how long</h1><p class="mute" style="margin-top:0">Minutes per unit for each finished task, by person. Lower is faster. Paused time is not counted. Only admins can see this page.</p><div class="row"><select id="range"><option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option><option value="90">Last 90 days</option></select><input id="q" placeholder="Filter task (e.g. pepper)" style="flex:1;max-width:300px"><button id="csv2">⬇ CSV</button></div><div id="statOut" style="margin-top:14px"><p class="mute">Loading…</p></div></div>';
+  const load=async()=>{const days=+$('#range').value;let ts=[];try{ts=await DB.tasksRange(addDays(today(),-days),today())}catch(e){$('#statOut').innerHTML='<div class="empty">'+esc(e.message)+'</div>';return}
+    const g={};for(const t of ts){if(t.status!=='done'||!(+t.done_qty>0)||!(t.minutes>0)||act(t)==='task')continue;const a=act(t);const k=t.item.trim().toLowerCase()+'|'+t.unit+'|'+a;const it=g[k]||(g[k]={item:t.item.trim(),unit:t.unit,a,by:{},q:0,m:0,n:0});
+      const who=[t.worker];if(t.partner&&t.partner_status==='accepted')who.push(t.partner);
+      for(const w of who){const p=it.by[w]||(it.by[w]={q:0,m:0,n:0});p.q+=+t.done_qty;p.m+=t.minutes;p.n++}it.q+=+t.done_qty;it.m+=t.minutes;it.n++}
+    statRows=Object.values(g).sort((a,b)=>b.n-a.n);draw()};
+  const draw=()=>{const q=$('#q').value.trim().toLowerCase();const rows=statRows.filter(r=>!q||r.item.toLowerCase().includes(q));
+    if(!rows.length){$('#statOut').innerHTML='<div class="empty">No finished tasks in this range yet.</div>';return}
+    $('#statOut').innerHTML=rows.map(r=>{const avg=r.m/r.q;const ppl=Object.entries(r.by).map(([w,p])=>({w,r:p.m/p.q,...p})).sort((a,b)=>a.r-b.r);const max=Math.max(...ppl.map(p=>p.r),avg);
+      return '<h2>'+tag({action:r.a})+esc(r.item)+' <span class="mute small">team avg '+fmtNum(avg)+' min/'+esc(r.unit)+' · '+r.n+' runs</span></h2><table class="stack"><thead><tr><th>Person</th><th class="n">min/'+esc(r.unit)+'</th><th style="width:40%">vs team</th><th class="n">Total</th><th class="n">Runs</th></tr></thead><tbody>'+
+      ppl.map((p,i)=>'<tr><td data-l="Person"><b>'+esc(pName(p.w)||'Unknown')+'</b>'+(i===0&&ppl.length>1?' <span class="pill done">fastest</span>':'')+'</td><td data-l="min/unit" class="n"><b>'+fmtNum(p.r)+'</b></td><td data-l="vs team"><div class="bar" style="height:10px"><span style="width:'+p.r/max*100+'%;background:'+(p.r<=avg?'var(--green)':'var(--amber)')+'"></span></div></td><td data-l="Total" class="n">'+fmtNum(p.q)+' '+esc(r.unit)+' in '+fmtNum(p.m)+' min</td><td data-l="Runs" class="n">'+p.n+'</td></tr>').join('')+'</tbody></table>'}).join('')};
+  $('#range').onchange=load;$('#q').oninput=draw;
+  $('#csv2').onclick=()=>{const L=['task,type,unit,person,quantity,minutes,min_per_unit,runs'];for(const r of statRows)for(const [w,p] of Object.entries(r.by))L.push([r.item,ACT[r.a],r.unit,pName(w),p.q,Math.round(p.m*10)/10,Math.round(p.m/p.q*100)/100,p.n].map(v=>'"'+String(v).replace(/"/g,'""')+'"').join(','));
+    const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['﻿'+L.join('\n')],{type:'text/csv'}));a.download='prep-times.csv';document.body.appendChild(a);a.click();a.remove()};
+  load()}
+
+/* ---------------- QR ---------------- */
+function renderQR(){const url=location.href.split('#')[0];
+  main().innerHTML='<div class="band"><div class="qrbox"><h1>'+esc(C.KITCHEN_NAME)+' – Prep</h1><p style="font-size:20px;margin:0">Scan to open your prep list</p><div id="qr"></div><p class="small mute" style="word-break:break-all">'+esc(url)+'</p><button class="pri noprint" id="pr">🖨 Print</button><p class="small mute noprint">Print it and stick it in the kitchen. On the phone: open the link, then “Add to Home Screen”.</p></div></div>';
+  $('#pr').onclick=()=>print();
+  const draw=()=>{try{new window.QRCode($('#qr'),{text:url,width:260,height:260,correctLevel:window.QRCode.CorrectLevel.M})}catch(e){$('#qr').textContent='QR could not be drawn: '+e.message}};
+  if(window.QRCode)draw();else{const s=document.createElement('script');s.src='https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js';s.onload=draw;s.onerror=()=>{$('#qr').textContent='QR library could not load – check the internet.'};document.head.appendChild(s)}}
+
+/* ---------------- timers ---------------- */
+setInterval(()=>{document.querySelectorAll('[data-clock]').forEach(c=>{const t=st.tasks.find(x=>x.id===c.dataset.clock);if(t)c.textContent=fmtDur(elapsed(t))})},1000);
+setInterval(()=>{if(!st.me||!st.me.active)return;const r=route();
+  // new work day: jump the home screen to today
+  if((r.name==='home')&&st.loadedDay&&st.loadedDay!==today()){render();return}
+  // reminders
+  if(st.loadedDay!==today())return;
+  for(const t of st.tasks){if(t.status==='done'||!(mine(t)||open(t)))continue;const s=timing(t);if(s!=='soon'&&s!=='late')continue;const k=t.id+s;if(st.notified.has(k))continue;st.notified.add(k);
+    const msg=(s==='late'?'Late: ':'Soon: ')+t.item+' – ready by '+t.ready_by;
+    try{if('Notification' in window&&Notification.permission==='granted'&&document.visibilityState!=='visible')new Notification('Kitchen Operations',{body:msg,tag:k})}catch(e){}
+    if(r.name==='home')render()}},30000);
+
+/* ---------------- online / offline ---------------- */
+function net(){if(!navigator.onLine)banner('⚠ No internet – ticks can’t be saved until the connection is back.','off');else if($('#note').classList.contains('off'))banner('')}
+addEventListener('online',()=>{net();if(st.loadedDay)refresh()});addEventListener('offline',net);
+
+/* ---------------- start ---------------- */
+(async()=>{try{await DB.init();st.me=await DB.session()}catch(e){banner('Could not start: '+e.message,'warn')}
+  net();
+  render();
+  if('serviceWorker' in navigator&&location.protocol==='https:'&&DB.mode==='live')navigator.serviceWorker.register('sw.js').catch(()=>{});
+})();
+window.PrepApp={state:st,parseLine};
+})();

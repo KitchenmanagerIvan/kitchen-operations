@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Make push keys</title>
+<style>
+body{font:16px/1.5 system-ui,sans-serif;max-width:720px;margin:40px auto;padding:0 16px;color:#151515}
+h1{font-size:28px;margin:0 0 8px}
+button{font:inherit;font-weight:700;min-height:48px;padding:0 20px;border-radius:10px;border:0;background:#e0382b;color:#fff;cursor:pointer}
+label{display:block;font-weight:700;margin-top:18px}
+textarea{width:100%;font:14px ui-monospace,Menlo,monospace;padding:10px;border:1px solid #ccc;border-radius:10px;min-height:64px;box-sizing:border-box}
+.warn{background:#fff3dc;border-radius:10px;padding:10px 14px;margin-top:14px}
+</style>
+</head>
+<body>
+<h1>Make push notification keys</h1>
+<p>Run this <b>once</b>. The keys are made here in your browser and are not sent anywhere.</p>
+<button id="go">Make keys</button>
+<label>1 · Public key → paste into <code>js/config.js</code> as <code>PUSH_PUBLIC_KEY</code>, and into Supabase secret <code>VAPID_PUBLIC_KEY</code></label>
+<textarea id="pub" readonly></textarea>
+<label>2 · Private key → paste ONLY into Supabase → Edge Functions → Secrets as <code>VAPID_PRIVATE_KEY</code></label>
+<textarea id="priv" readonly></textarea>
+<div class="warn">The private key is a secret: never put it in the app, on GitHub or in a chat. If you lose it, make new keys and set both again (everyone then taps "Turn on notifications" once more).</div>
+<script>
+{
+const b64u=buf=>btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+document.getElementById('go').onclick=async()=>{
+  const k=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},true,['sign','verify']);
+  document.getElementById('pub').value=b64u(await crypto.subtle.exportKey('raw',k.publicKey));
+  document.getElementById('priv').value=(await crypto.subtle.exportKey('jwk',k.privateKey)).d;
+};
+}
+</script>
+</body>
+</html>
