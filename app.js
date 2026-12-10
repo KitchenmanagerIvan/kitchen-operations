@@ -68,13 +68,13 @@ async function refresh(){try{
 /* ---------------- shell ---------------- */
 function shell(){const r=route();const adm=isAdmin();
   $('#top').innerHTML='<button id="backBtn" aria-label="Back">‹</button><div class="brand"><i></i><span>Kitchen Ops</span>'+(DB.mode==='demo'?'<span class="demo-tag">DEMO</span>':'')+'</div>'+
-    (st.me&&st.me.active?'<button id="homeBtn" aria-label="Home">⌂</button>'+(adm?'<button id="admBtn"'+(r.name==='admin'?' class="pri"':'')+'>Admin'+(helpOpen().length?' <span class="badge">🆘'+helpOpen().length+'</span>':'')+((st.missing||[]).length?' <span class="badge">🥗'+st.missing.length+'</span>':'')+'</button>':''):'')+(st.me?'<button id="outBtn" title="Sign out">Out</button>':'');
+    (st.me&&st.me.active?'<button id="homeBtn" aria-label="Home">⌂</button>'+(!adm&&st.me.can_report?'<button id="repBtn"'+(r.name==='report'?' class="pri"':'')+'>Report</button>':'')+(adm?'<button id="admBtn"'+(r.name==='admin'?' class="pri"':'')+'>Admin'+(helpOpen().length?' <span class="badge">🆘'+helpOpen().length+'</span>':'')+((st.missing||[]).length?' <span class="badge">🥗'+st.missing.length+'</span>':'')+'</button>':''):'')+(st.me?'<button id="outBtn" title="Sign out">Out</button>':'');
   $('#backBtn').onclick=()=>{if(st.navs>0){st.navs--;history.back()}else go('#/')};
   if($('#homeBtn'))$('#homeBtn').onclick=()=>go('#/');
-  if($('#admBtn'))$('#admBtn').onclick=()=>go('#/admin');
+  if($('#admBtn'))$('#admBtn').onclick=()=>go('#/admin');if($('#repBtn'))$('#repBtn').onclick=()=>go('#/report');
   if($('#outBtn'))$('#outBtn').onclick=async()=>{if(st.push==='on'){try{const reg=await navigator.serviceWorker.getRegistration();const sub=reg&&await reg.pushManager.getSubscription();if(sub){await DB.removePush(sub.endpoint);await sub.unsubscribe()}}catch(e){}}st.push=null;await DB.signOut();st.me=null;if(st.unsub)st.unsub();st.unsub=null;st.loadedDay=null;st.dressLoaded=false;go('#/')};
   const sub=$('#subnav');
-  if(adm&&r.name==='admin'){const items=[['','Today'],['dressings','Dressings'],['week','Week'],...(C.FEATURES&&C.FEATURES.repeating?[['repeat','Repeating']]:[]),['messages','Messages'],['people','People'],['stats','Times'],['qr','QR']];
+  if(adm&&r.name==='admin'){const items=[['','Today'],['dressings','Dressings'],['report','Report'],['week','Week'],...(C.FEATURES&&C.FEATURES.repeating?[['repeat','Repeating']]:[]),['messages','Messages'],['people','People'],['stats','Times'],['qr','QR']];
     const cur=r.a==='day'?'':r.a;sub.innerHTML=items.map(([k,l])=>'<a href="#/admin'+(k?'/'+k:'')+'"'+(cur===k?' aria-current="page"':'')+'>'+l+'</a>').join('');sub.hidden=false}
   else sub.hidden=true;}
 
@@ -94,6 +94,7 @@ async function render(){shell();const r=route();
     if(sub===''||sub==='day'){const d=r.b||today();st.day=d;if(st.loadedDay!==d){await loadDay(d);return}return keepInputs(renderBoard)}
     if(sub==='week')return renderWeek(r.b);
     if(sub==='dressings')return renderDressings();
+    if(sub==='report')return renderReport(r.b||today(),'#/admin/report/');
     if(sub==='repeat')return renderRepeat();
     if(sub==='messages')return keepInputs(renderMsgs);
     if(sub==='people')return keepInputs(renderPeople);
@@ -102,6 +103,7 @@ async function render(){shell();const r=route();
   if(r.name==='task'){if(!st.loadedDay){await loadDay(today());return}if(!st.tasks.find(t=>t.id===r.a)&&st.loadedDay)return main().innerHTML='<div class="band"><div class="empty">Task not found on this day.</div></div>';return keepInputs(()=>renderTask(r.a))}
   if(r.name==='handover')return keepInputs(renderHandover);
   if(r.name==='count')return renderCount();
+  if(r.name==='report'){if(!st.me.can_report&&!isAdmin()){go('#/');return}return renderReport(r.a||today(),'#/report/')}
   const d=r.name==='day'&&r.a?r.a:today();st.day=d;
   if(st.loadedDay!==d){await loadDay(d);return}
   keepInputs(renderHome);}
@@ -201,10 +203,7 @@ async function upd(id,patch){if(st.busy.has(id))return;st.busy.add(id);render();
   try{const n=await DB.updateTask(id,patch);const i=st.tasks.findIndex(t=>t.id===id);if(i>=0)st.tasks[i]=n}catch(e){err(e)}
   st.busy.delete(id);render()}
 async function startTask(t){const now=Date.now(),me=st.me.id;
-  const running=st.tasks.find(x=>x.status==='doing'&&x.worker===me&&x.id!==t.id);
-  if(!running){try{const others=st.loadedDay===today()?await DB.tasks(addDays(today(),1)):await DB.tasks(today());const r2=others.find(x=>x.status==='doing'&&x.worker===me);
-    if(r2){const seg=(r2.segments||[]).map(s=>({...s}));if(seg.length&&!seg[seg.length-1].e)seg[seg.length-1].e=now;await DB.updateTask(r2.id,{status:'paused',segments:seg})}}catch(e){console.warn(e)}}
-  if(running){const seg=(running.segments||[]).map(s=>({...s}));if(seg.length&&!seg[seg.length-1].e)seg[seg.length-1].e=now;await upd(running.id,{status:'paused',segments:seg})}
+  // several tasks can run at the same time (ovens, cooking, batches) – nothing is paused automatically
   const seg=(t.segments||[]).map(s=>({...s}));seg.push({s:now});
   await upd(t.id,{status:'doing',worker:me,started_at:t.started_at||new Date(now).toISOString(),segments:seg})}
 function pauseTask(t){const seg=(t.segments||[]).map(s=>({...s}));if(seg.length&&!seg[seg.length-1].e)seg[seg.length-1].e=Date.now();return upd(t.id,{status:'paused',segments:seg})}
@@ -519,6 +518,24 @@ async function renderCount(){main().innerHTML='<div class="band"><p class="mute"
     if(!n){$('#ct_m').textContent='Choose a dressing first.';return}if(!(q>=0)){$('#ct_m').textContent='Write the number of cups.';$('#ct_q').focus();return}
     $('#ct_s').disabled=true;try{await DB.countDressing(n,q,today());st.counted.unshift({l:n,q,at:hm(Date.now())});toast('Saved: '+n+' – '+fmtNum(q)+' cups');renderCount()}catch(e){err(e);$('#ct_s').disabled=false}}}
 
+/* ---------------- report: planned vs done (inventory) ---------------- */
+async function renderReport(d,base){main().innerHTML='<div class="band"><p class="mute">Loading report…</p></div>';
+  let ts=[];try{ts=await DB.tasks(d)}catch(e){main().innerHTML='<div class="band"><div class="empty">Could not load: '+esc(e.message)+'</div></div>';return}
+  const g={};for(const x of ts){const a=act(x),u=a==='dressing'?'cups':(x.unit||'');const k=x.item.trim().toLowerCase()+'|'+u+'|'+a;
+    const r=g[k]||(g[k]={item:x.item.trim(),type:ACT[a],unit:u,plan:0,done:0,n:0,nd:0});r.plan+=+x.qty||0;r.n++;if(x.status==='done'){r.done+=+(x.done_qty??x.qty)||0;r.nd++}}
+  const rows=Object.values(g).sort((a,b)=>a.item.localeCompare(b.item));const t=today();
+  const nf=v=>(Math.round((+v||0)*100)/100).toLocaleString(navigator.language||'en');
+  let h='<div class="band"><div class="dayer"><button data-rd="'+addDays(d,-1)+'" aria-label="Previous day">‹</button><b>'+(d===t?'Today · ':'')+dayLabel(d)+'</b><button data-rd="'+addDays(d,1)+'" aria-label="Next day">›</button></div>'+
+    '<div class="row between"><h1>Prep report</h1><button class="pri" id="repCsv">⬇ Download for Excel</button></div><p class="mute small" style="margin-top:0">Planned = what was asked. Done = what the team really made (as entered when they finished). Updated '+hm(Date.now())+'.</p>';
+  if(!rows.length)h+='<div class="empty">No prep for this day.</div>';
+  else h+='<div class="scroll"><table class="stack"><thead><tr><th>Product</th><th>Type</th><th class="n">Planned</th><th class="n">Done</th><th class="n">Difference</th><th>Status</th></tr></thead><tbody>'+rows.map(r=>{const df=r.nd?r.done-r.plan:null;
+    return '<tr><td data-l="Product"><b>'+esc(r.item)+'</b></td><td data-l="Type">'+esc(r.type)+'</td><td data-l="Planned" class="n">'+(r.type==='Task'?'':nf(r.plan)+' '+esc(r.unit))+'</td><td data-l="Done" class="n">'+(r.nd&&r.type!=='Task'?'<b>'+nf(r.done)+' '+esc(r.unit)+'</b>':'')+'</td><td data-l="Difference" class="n">'+(df!=null&&df!==0&&r.type!=='Task'?'<span class="pill '+(df<0?'late':'done')+'">'+(df>0?'+':'−')+nf(Math.abs(df))+'</span>':'')+'</td><td data-l="Status"><span class="pill '+(r.nd===r.n?'done':r.nd?'paused':'')+'">'+(r.nd===r.n?'Done':r.nd?r.nd+'/'+r.n+' done':'Not done')+'</span></td></tr>'}).join('')+'</tbody></table></div>';
+  main().innerHTML=h+'</div>';
+  main().querySelectorAll('[data-rd]').forEach(b=>b.onclick=()=>go(base+b.dataset.rd));
+  if($('#repCsv'))$('#repCsv').onclick=()=>{const q=v=>'"'+String(v??'').replace(/"/g,'""')+'"';
+    const L=['sep=;',['Date','Product','Type','Unit','Planned','Done','Difference','Status'].join(';')].concat(rows.map(r=>[d,r.item,r.type,r.unit,r.type==='Task'?'':nf(r.plan),r.nd&&r.type!=='Task'?nf(r.done):'',r.nd&&r.type!=='Task'?nf(r.done-r.plan):'',r.nd===r.n?'Done':r.nd?r.nd+'/'+r.n+' done':'Not done'].map(q).join(';')));
+    const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+L.join('\r\n')],{type:'text/csv'}));a.download='prep-report-'+d+'.csv';document.body.appendChild(a);a.click();a.remove()}}
+
 /* ---------------- week ---------------- */
 async function renderWeek(start){const t=today();if(!start){const d=new Date(t+'T12:00:00');d.setDate(d.getDate()-((d.getDay()+6)%7));start=U.ymd(d)}
   const days=[...Array(7)].map((_,i)=>addDays(start,i));main().innerHTML='<div class="band"><p class="mute">Loading week…</p></div>';
@@ -558,13 +575,14 @@ function renderMsgs(){const t=today();
 function renderPeople(){const ps=[...st.people].sort((a,b)=>(a.active-b.active)||a.name.localeCompare(b.name));
   main().innerHTML='<div class="band"><h1>People</h1><p class="mute" style="margin-top:0">New accounts start <b>inactive</b> and see nothing until you activate them. '+(DB.mode==='demo'?'In the live app you add people in Supabase (Authentication → Users → Add user, any email works).':'To add someone: Supabase → Authentication → Users → <b>Add user</b> (any email, tick Auto confirm), then activate them here.')+'</p>'+
    (DB.mode==='demo'?'<div class="row"><input id="nn" placeholder="Name" data-keep><input id="ne" placeholder="Email" data-keep><button id="na">Add demo person</button></div>':'')+
-   '<div class="scroll"><table class="stack"><thead><tr><th>Name</th><th>Initials</th><th>Email</th><th>Active</th><th>Admin</th><th></th></tr></thead><tbody>'+
+   '<div class="scroll"><table class="stack"><thead><tr><th>Name</th><th>Initials</th><th>Email</th><th>Active</th><th>Admin</th><th>Report</th><th></th></tr></thead><tbody>'+
    ps.map(p=>'<tr><td data-l="Name"><input id="pn_'+p.id+'" data-keep value="'+esc(p.name)+'" aria-label="Name"></td><td data-l="Initials"><input id="pi_'+p.id+'" data-keep value="'+esc(p.initials||'')+'" style="width:70px" aria-label="Initials"></td><td data-l="Email" class="small">'+esc(p.email||'')+'</td>'+
      '<td data-l="Active"><label class="chk"><input type="checkbox" data-pa="'+p.id+'"'+(p.active?' checked':'')+(p.id===st.me.id?' disabled':'')+'> '+(p.active?'Active':'<b style="color:var(--red)">Inactive</b>')+'</label></td>'+
-     '<td data-l="Admin"><label class="chk"><input type="checkbox" data-pad="'+p.id+'"'+(p.is_admin?' checked':'')+(p.id===st.me.id?' disabled':'')+'> Admin</label></td><td data-l=""><button data-ps="'+p.id+'">Save</button></td></tr>').join('')+'</tbody></table></div></div>';
+     '<td data-l="Admin"><label class="chk"><input type="checkbox" data-pad="'+p.id+'"'+(p.is_admin?' checked':'')+(p.id===st.me.id?' disabled':'')+'> Admin</label></td><td data-l="Report"><label class="chk" title="Can see and download the whole prep (planned and done), cannot change anything"><input type="checkbox" data-prep="'+p.id+'"'+(p.can_report?' checked':'')+'> Report</label></td><td data-l=""><button data-ps="'+p.id+'">Save</button></td></tr>').join('')+'</tbody></table></div></div>';
   const save=async(id,patch)=>{try{await DB.updateProfile(id,patch);toast('Saved.');await refresh()}catch(e){err(e)}};
   main().querySelectorAll('[data-pa]').forEach(c=>c.onchange=()=>save(c.dataset.pa,{active:c.checked}));
   main().querySelectorAll('[data-pad]').forEach(c=>c.onchange=()=>save(c.dataset.pad,{is_admin:c.checked}));
+  main().querySelectorAll('[data-prep]').forEach(c=>c.onchange=()=>save(c.dataset.prep,{can_report:c.checked}));
   main().querySelectorAll('[data-ps]').forEach(b=>b.onclick=()=>{const id=b.dataset.ps;['pn_','pi_'].forEach(k=>{const el=$('#'+k+id);if(el)delete el.dataset.dirty});save(id,{name:$('#pn_'+id).value.trim(),initials:$('#pi_'+id).value.trim().toUpperCase()})});
   if($('#na'))$('#na').onclick=async()=>{const n=$('#nn').value.trim();if(!n)return;await DB.addDemoProfile(n,$('#ne').value.trim()||n.toLowerCase().replace(/\s+/g,'.')+'@example.com');['nn','ne'].forEach(i=>{$('#'+i).value='';delete $('#'+i).dataset.dirty});await refresh()}}
 
