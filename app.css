@@ -60,6 +60,7 @@ h2{font-size:21px;margin:26px 0 10px;font-weight:800}
 .tk.paused{border-left-color:var(--amber)}
 .tk.done{border-left-color:var(--green);opacity:.78}
 .tk.urgent:not(.done){border-left-color:var(--red)}
+.rail .tk.free{border-left-style:dashed;background:transparent;border:2px dashed var(--line);border-left:8px dashed var(--line)}
 .tk h3{margin:0;font-size:21px;line-height:1.18;overflow-wrap:anywhere}
 .tk .meta{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
 .qty{font-size:26px;font-weight:800;white-space:nowrap;text-align:right;line-height:1.1}
