@@ -45,6 +45,7 @@ window.addEventListener('hashchange',()=>{st.finishing=null;render()});
 /* ---------------- data loading ---------------- */
 async function loadDay(day,force){
   if(st.loadedDay!==day||force){
+    st.carryLoaded=false;
     if(st.unsub){st.unsub();st.unsub=null}
     st.loadedDay=day;st.tasks=[];
     if(day>=today())await DB.ensureRecurring(day).catch(e=>console.warn('repeat tasks',e));
@@ -61,7 +62,7 @@ async function refresh(){try{
   st.tasks=tasks;st.msgs=msgs;st.hands=hands;st.people=people;
   const meNow=people.find(p=>p.id===st.me.id);if(meNow){st.me=meNow;if(!meNow.active){render();return}}
   if(!st.dressLoaded){st.dressLoaded=true;DB.dressingNames().then(d=>{st.dress=d}).catch(()=>{st.dressLoaded=false})}
-  if(navigator.onLine)banner('');render();helpAlert();if(st.push===undefined||st.push===null){st.push='';checkPush()}
+  if(navigator.onLine)banner('');render();helpAlert();if(isAdmin()&&d===today()&&!st.carryLoaded){st.carryLoaded=true;loadCarry()}if(st.push===undefined||st.push===null){st.push='';checkPush()}
 }catch(e){banner('Data can’t be reached: '+(e.message||e),'warn')}}
 
 /* ---------------- shell ---------------- */
@@ -118,10 +119,11 @@ function renderInactive(){main().innerHTML='<div class="login"><h1>Not activated
 
 /* ---------------- operator home ---------------- */
 function dayer(d,base){const t=today();return '<div class="dayer"><button data-day="'+addDays(d,-1)+'" aria-label="Previous day">‹</button><b>'+(d===t?'Today · ':'')+dayLabel(d)+'</b><button data-day="'+addDays(d,1)+'" aria-label="Next day">›</button></div>'+
-  (d!==t?'<div class="viewonly row between"><span>Looking at another day – view only.</span><button data-day="'+t+'">Back to today</button></div>':'')}
+  (d===addDays(t,1)?'<div class="viewonly row between" style="background:var(--greenbg)"><span><b>Tomorrow’s prep</b> – you can work ahead.</span><button data-day="'+t+'">Back to today</button></div>'
+   :d!==t?'<div class="viewonly row between"><span>Looking at another day – view only.</span><button data-day="'+t+'">Back to today</button></div>':'')}
 function bindDayer(base){main().querySelectorAll('[data-day]').forEach(b=>b.onclick=()=>{const d=b.dataset.day;go(d===today()&&base==='#/day/'?'#/':base+d)})}
 
-function renderHome(){const d=st.day,ro=d!==today(),me=st.me.id;
+function renderHome(){const d=st.day,ro=d!==today()&&d!==addDays(today(),1),me=st.me.id;
   const list=st.tasks.filter(t=>mine(t)||(open(t)&&t.status==='todo')||(t.worker===me)||(t.helper===me&&t.help_status==='sent'));
   const byTime=(a,b)=>(a.ready_by?readyMs(a.date,a.ready_by):9e15)-(b.ready_by?readyMs(b.date,b.ready_by):9e15)||(a.sort||0)-(b.sort||0);
   const urgent=list.filter(t=>t.urgent&&t.status!=='done').sort(byTime);
@@ -143,6 +145,7 @@ function renderHome(){const d=st.day,ro=d!==today(),me=st.me.id;
 '</div>';
   const sec=(title,arr,cls)=>arr.length?'<div class="sec '+(cls||'')+'">'+title+'</div><div class="rail">'+arr.map(t=>ticket(t,ro)).join('')+'</div>':'';
   if(!list.length)h+='<div class="empty">Nothing for you on this day yet.</div>';
+  if(d===today()&&!list.some(t=>t.status!=='done'))h+='<div class="card hand"><h3>All done for today? 👏</h3>Check tomorrow’s prep and work ahead.<div style="margin-top:8px"><button class="pri" data-day="'+addDays(d,1)+'">See tomorrow’s prep ›</button></div></div>';
   h+=sec('Urgent',urgent,'red')+sec('In progress',running)+sec('To do',todo)+sec('Done',done);
   if(!ro)h+='<div style="margin-top:28px" class="row"><button id="handBtn">✍️ Write handover note</button></div>';
   main().innerHTML=h+'</div>';bindDayer('#/day/');bindTickets();bindHelp();
@@ -192,6 +195,8 @@ async function upd(id,patch){if(st.busy.has(id))return;st.busy.add(id);render();
   st.busy.delete(id);render()}
 async function startTask(t){const now=Date.now(),me=st.me.id;
   const running=st.tasks.find(x=>x.status==='doing'&&x.worker===me&&x.id!==t.id);
+  if(!running){try{const others=st.loadedDay===today()?await DB.tasks(addDays(today(),1)):await DB.tasks(today());const r2=others.find(x=>x.status==='doing'&&x.worker===me);
+    if(r2){const seg=(r2.segments||[]).map(s=>({...s}));if(seg.length&&!seg[seg.length-1].e)seg[seg.length-1].e=now;await DB.updateTask(r2.id,{status:'paused',segments:seg})}}catch(e){console.warn(e)}}
   if(running){const seg=(running.segments||[]).map(s=>({...s}));if(seg.length&&!seg[seg.length-1].e)seg[seg.length-1].e=now;await upd(running.id,{status:'paused',segments:seg})}
   const seg=(t.segments||[]).map(s=>({...s}));seg.push({s:now});
   await upd(t.id,{status:'doing',worker:me,started_at:t.started_at||new Date(now).toISOString(),segments:seg})}
@@ -253,6 +258,20 @@ function pushCard(admin){const s=st.push;if(!s||s==='on'||s==='nokey'||s==='unsu
   return '<div class="card msg"><h3>🔔 Phone notifications</h3>'+body+(s==='off'?'<div class="row" style="margin-top:10px"><button class="pri" id="pushOn">Turn on notifications</button>'+(admin?'':'<button id="pushNo" class="ghost">Not now</button>')+'</div>':'')+'</div>'}
 function bindPush(){if($('#pushOn'))$('#pushOn').onclick=enablePush;if($('#pushNo'))$('#pushNo').onclick=()=>{try{localStorage.setItem(hidePushKey,'1')}catch(e){}render()}}
 
+/* unfinished tasks from earlier days → today (admin) */
+function carryCard(d){const t=today();
+  if(d<t){const open=st.tasks.filter(x=>x.status!=='done');if(!open.length)return'';
+    return '<div class="card ask"><h3>'+open.length+' unfinished task'+(open.length>1?'s':'')+' on this day</h3>'+esc(open.slice(0,6).map(x=>x.item).join(', '))+(open.length>6?' +'+(open.length-6)+' more':'')+'<div style="margin-top:10px"><button class="pri" id="carryBtn">Move them to today</button></div></div>'}
+  if(d!==t||!st.carry||!st.carry.length)return'';
+  const days=[...new Set(st.carry.map(x=>x.date))].sort().map(dayLabel).join(', ');
+  return '<div class="card ask"><h3>'+st.carry.length+' unfinished task'+(st.carry.length>1?'s':'')+' from '+esc(days)+'</h3>'+esc(st.carry.slice(0,6).map(x=>x.item).join(', '))+(st.carry.length>6?' +'+(st.carry.length-6)+' more':'')+'<div style="margin-top:10px"><button class="pri" id="carryBtn">Move them to today</button></div></div>'}
+async function loadCarry(){if(!isAdmin()||st.loadedDay!==today())return;try{const ts=await DB.tasksRange(addDays(today(),-3),addDays(today(),-1));st.carry=ts.filter(x=>x.status!=='done');render()}catch(e){console.warn(e)}}
+async function moveUnfinished(){const t=today(),from=st.day<t?st.tasks.filter(x=>x.status!=='done'):(st.carry||[]);if(!from.length)return;
+  const b=$('#carryBtn');if(b)b.disabled=true;let n=0;
+  try{const firstSort=-from.length;for(const [i,x] of from.entries()){await DB.updateTask(x.id,{date:t,sort:firstSort+i});n++}}catch(e){err(e)}
+  st.carry=[];if(n)DB.notify({kind:'tasks',mode:'updated',task_ids:from.slice(0,n).map(x=>x.id),detail:'Unfinished prep moved to today'});
+  toast(n+' task'+(n===1?'':'s')+' moved to today.');if(st.day===t)await refresh();else go('#/admin')}
+
 /* help requests (admin) */
 const helpOpen=()=>st.tasks.filter(t=>t.help_status==='open'&&t.status!=='done');
 function helpCards(){const hs=helpOpen();if(!hs.length)return'';
@@ -275,6 +294,7 @@ function renderBoard(){const d=st.day,ts=st.tasks;
   const n=ts.length,done=ts.filter(t=>t.status==='done').length,doing=ts.filter(t=>t.status==='doing'||t.status==='paused').length,late=ts.filter(t=>['late','donelate'].includes(timing(t))).length;
   const mins=ts.reduce((a,t)=>a+elapsed(t),0)/60000;
   let h='<div class="band"><div class="dayer"><button data-aday="'+addDays(d,-1)+'" aria-label="Previous day">‹</button><b>'+(d===today()?'Today · ':'')+dayLabel(d)+'</b><button data-aday="'+addDays(d,1)+'" aria-label="Next day">›</button></div>';
+  h+=carryCard(d);
   h+='<div class="row between"><h1>Prep board</h1><input type="date" id="dpick" value="'+d+'" aria-label="Pick a day"></div>';
   h+='<div class="kpis">'+[['Tasks',n],['Done',done],['In progress',doing],['Late',late],['Complete',n?Math.round(done/n*100)+'%':'–'],['Minutes logged',Math.round(mins)]].map(k=>'<div class="kpi"><span class="small mute">'+k[0]+'</span><b>'+k[1]+'</b></div>').join('')+'</div>';
   h+='<div class="bar" aria-label="Progress">'+(n?'<span style="width:'+done/n*100+'%;background:var(--green)"></span><span style="width:'+doing/n*100+'%;background:var(--amber)"></span>':'')+'</div><p class="small mute" style="margin:6px 0 0"><span style="color:var(--green)">■</span> done &nbsp;<span style="color:var(--amber)">■</span> in progress &nbsp;■ not started</p>';
@@ -308,7 +328,7 @@ function dressBlock(){const ds=st.tasks.filter(t=>act(t)==='dressing');if(!ds.le
   ds.map(t=>{const d=t.status==='done',q=+t.done_qty||0;return '<tr><td data-l="Dressing"><b>'+esc(t.item)+'</b></td><td data-l="Min cups" class="n">'+fmtNum(t.qty)+'</td><td data-l="Cups filled" class="n">'+(d?'<b>'+fmtNum(q)+'</b>'+(q<+t.qty?' <span class="pill paused">below min</span>':''):'')+'</td><td data-l="Status"><span class="pill '+t.status+'">'+({todo:'Not started',doing:'In progress',paused:'Paused',done:'Done'})[t.status]+'</span></td><td data-l="Notion" class="small">'+(t.synced?'<span class="pill done">'+esc(t.notion_date||'')+' added ✓</span>':t.sync_error?'<span class="pill paused">'+esc(t.sync_error)+'</span>':d?'Waiting to send':'<span class="mute">–</span>')+'</td></tr>'}).join('')+'</tbody></table></div>'+
   (C.NOTION_SYNC?'<div class="row" style="margin-top:10px"><button id="syncBtn">Send dressings to Notion now</button><span class="small mute">Cups filled go to “Produced (actual)” in the Dressing Stock Log, on the next working day’s row.</span></div>':'')}
 
-function bindBoard(){const m=main();bindHelp();bindPush();
+function bindBoard(){const m=main();if($('#carryBtn'))$('#carryBtn').onclick=moveUnfinished;bindHelp();bindPush();
   m.querySelectorAll('[data-aday]').forEach(b=>b.onclick=()=>go('#/admin/day/'+b.dataset.aday));
   $('#dpick').onchange=e=>{if(e.target.value)go('#/admin/day/'+e.target.value)};
   $('#newT').onclick=()=>taskDialog(null);
