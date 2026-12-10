@@ -34,6 +34,13 @@ window.PrepDB={
   async addHandover(body,date){chk(await sb.from('handovers').insert({body,date,author:me&&me.id}))},
   async dressingNames(){return chk(await sb.from('dressing_names').select('name')).map(r=>r.name)},
   async setDressingName(name,on){name=name.trim().toLowerCase();if(on)chk(await sb.from('dressing_names').upsert({name}));else chk(await sb.from('dressing_names').delete().eq('name',name))},
+  async dressingMoves(){const out=[];for(let i=0;;i+=1000){const d=chk(await sb.from('dressing_moves').select('*').order('date').order('created_at').range(i,i+999));out.push(...d);if(d.length<1000)break}return out.map(m=>(m.qty=+m.qty,m))},
+  async addMoves(rows){if(rows.length)chk(await sb.from('dressing_moves').insert(rows))},
+  async deleteMove(id){chk(await sb.from('dressing_moves').delete().eq('id',id))},
+  async setConsumption(date,rows){chk(await sb.from('dressing_moves').delete().eq('kind','used').eq('date',date));if(rows.length)chk(await sb.from('dressing_moves').insert(rows))},
+  async dressingLabels(){return chk(await sb.rpc('dressing_labels'))},
+  async countDressing(label,qty,date){return chk(await sb.rpc('add_dressing_count',{p_label:label,p_qty:qty,p_date:date}))},
+  async replaceUsed(date,rows){const names=rows.map(r=>r.name);if(names.length)chk(await sb.from('dressing_moves').delete().eq('kind','used').eq('date',date).in('name',names));if(rows.length)chk(await sb.from('dressing_moves').insert(rows))},
   async uploadPhoto(taskId,blob){const path=taskId+'/'+Date.now()+'-'+Math.random().toString(36).slice(2,6)+'.jpg';
     chk(await sb.storage.from(BUCKET).upload(path,blob,{contentType:'image/jpeg',upsert:false}));return path},
   async photoUrl(path){if(/^data:/.test(path))return path;const d=chk(await sb.storage.from(BUCKET).createSignedUrl(path,3600));return d.signedUrl},

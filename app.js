@@ -62,19 +62,19 @@ async function refresh(){try{
   st.tasks=tasks;st.msgs=msgs;st.hands=hands;st.people=people;
   const meNow=people.find(p=>p.id===st.me.id);if(meNow){st.me=meNow;if(!meNow.active){render();return}}
   if(!st.dressLoaded){st.dressLoaded=true;DB.dressingNames().then(d=>{st.dress=d}).catch(()=>{st.dressLoaded=false})}
-  if(navigator.onLine)banner('');render();helpAlert();if(isAdmin()&&d===today()&&!st.carryLoaded){st.carryLoaded=true;loadCarry()}if(st.push===undefined||st.push===null){st.push='';checkPush()}
+  if(navigator.onLine)banner('');render();helpAlert();if(isAdmin()&&d===today()&&!st.carryLoaded){st.carryLoaded=true;loadCarry()}if(isAdmin())loadMissing();if(st.push===undefined||st.push===null){st.push='';checkPush()}
 }catch(e){banner('Data can’t be reached: '+(e.message||e),'warn')}}
 
 /* ---------------- shell ---------------- */
 function shell(){const r=route();const adm=isAdmin();
   $('#top').innerHTML='<button id="backBtn" aria-label="Back">‹</button><div class="brand"><i></i><span>Kitchen Ops</span>'+(DB.mode==='demo'?'<span class="demo-tag">DEMO</span>':'')+'</div>'+
-    (st.me&&st.me.active?'<button id="homeBtn" aria-label="Home">⌂</button>'+(adm?'<button id="admBtn"'+(r.name==='admin'?' class="pri"':'')+'>Admin'+(helpOpen().length?' <span class="badge">🆘'+helpOpen().length+'</span>':'')+'</button>':''):'')+(st.me?'<button id="outBtn" title="Sign out">Out</button>':'');
+    (st.me&&st.me.active?'<button id="homeBtn" aria-label="Home">⌂</button>'+(adm?'<button id="admBtn"'+(r.name==='admin'?' class="pri"':'')+'>Admin'+(helpOpen().length?' <span class="badge">🆘'+helpOpen().length+'</span>':'')+((st.missing||[]).length?' <span class="badge">🥗'+st.missing.length+'</span>':'')+'</button>':''):'')+(st.me?'<button id="outBtn" title="Sign out">Out</button>':'');
   $('#backBtn').onclick=()=>{if(st.navs>0){st.navs--;history.back()}else go('#/')};
   if($('#homeBtn'))$('#homeBtn').onclick=()=>go('#/');
   if($('#admBtn'))$('#admBtn').onclick=()=>go('#/admin');
   if($('#outBtn'))$('#outBtn').onclick=async()=>{if(st.push==='on'){try{const reg=await navigator.serviceWorker.getRegistration();const sub=reg&&await reg.pushManager.getSubscription();if(sub){await DB.removePush(sub.endpoint);await sub.unsubscribe()}}catch(e){}}st.push=null;await DB.signOut();st.me=null;if(st.unsub)st.unsub();st.unsub=null;st.loadedDay=null;st.dressLoaded=false;go('#/')};
   const sub=$('#subnav');
-  if(adm&&r.name==='admin'){const items=[['','Today'],['week','Week'],...(C.FEATURES&&C.FEATURES.repeating?[['repeat','Repeating']]:[]),['messages','Messages'],['people','People'],['stats','Times'],['qr','QR']];
+  if(adm&&r.name==='admin'){const items=[['','Today'],['dressings','Dressings'],['week','Week'],...(C.FEATURES&&C.FEATURES.repeating?[['repeat','Repeating']]:[]),['messages','Messages'],['people','People'],['stats','Times'],['qr','QR']];
     const cur=r.a==='day'?'':r.a;sub.innerHTML=items.map(([k,l])=>'<a href="#/admin'+(k?'/'+k:'')+'"'+(cur===k?' aria-current="page"':'')+'>'+l+'</a>').join('');sub.hidden=false}
   else sub.hidden=true;}
 
@@ -93,6 +93,7 @@ async function render(){shell();const r=route();
   if(r.name==='admin'){const sub=r.a||'';
     if(sub===''||sub==='day'){const d=r.b||today();st.day=d;if(st.loadedDay!==d){await loadDay(d);return}return keepInputs(renderBoard)}
     if(sub==='week')return renderWeek(r.b);
+    if(sub==='dressings')return renderDressings();
     if(sub==='repeat')return renderRepeat();
     if(sub==='messages')return keepInputs(renderMsgs);
     if(sub==='people')return keepInputs(renderPeople);
@@ -100,6 +101,7 @@ async function render(){shell();const r=route();
     if(sub==='qr')return renderQR();}
   if(r.name==='task'){if(!st.loadedDay){await loadDay(today());return}if(!st.tasks.find(t=>t.id===r.a)&&st.loadedDay)return main().innerHTML='<div class="band"><div class="empty">Task not found on this day.</div></div>';return keepInputs(()=>renderTask(r.a))}
   if(r.name==='handover')return keepInputs(renderHandover);
+  if(r.name==='count')return renderCount();
   const d=r.name==='day'&&r.a?r.a:today();st.day=d;
   if(st.loadedDay!==d){await loadDay(d);return}
   keepInputs(renderHome);}
@@ -141,7 +143,7 @@ function renderHome(){const d=st.day,ro=d!==today()&&d!==addDays(today(),1),me=s
   h+=msgs.map(m=>'<div class="card msg"><h3>📣 Team message</h3>'+esc(m.body).replace(/\n/g,'<br>')+'</div>').join('');
   if(hand)h+='<div class="card hand"><h3>Handover from '+esc(pName(hand.author)||'last shift')+' · '+hm(hand.created_at)+'</h3>'+esc(hand.body).replace(/\n/g,'<br>')+'</div>';
   if(!ro)h+=pushCard(isAdmin());
-  if(isAdmin()&&!ro)h+=helpCards();
+  if(isAdmin()&&!ro)h+=helpCards()+missingCard();
   h+=asks.map(t=>'<div class="card ask"><h3>Did you do this together?</h3><b>'+esc(pName(t.worker))+'</b> says you did <b>'+esc(t.item)+'</b> ('+qtyTxt(t)+') together.<div class="row" style="margin-top:10px"><button class="go" data-pa="accepted" data-id="'+t.id+'">Yes, confirm</button><button data-pa="declined" data-id="'+t.id+'">No</button></div></div>').join('');
   if(warn.length)h+='<div class="card alert"><h3>⏰ Ready-by times</h3>'+warn.map(t=>esc(t.item)+' – '+(timing(t)==='late'?'<b>late</b> (was '+t.ready_by+')':'ready by <b>'+t.ready_by+'</b>')).join('<br>')+
 '</div>';
@@ -152,9 +154,9 @@ function renderHome(){const d=st.day,ro=d!==today()&&d!==addDays(today(),1),me=s
   h+=sec('Urgent',urgent,'red')+sec('In progress',running)+sec(own.length?'Your tasks':'To do',todo);
   if(free.length)h+='<div class="sec" style="margin-top:30px">Not assigned – for anyone</div><p class="mute small" style="margin:0 0 4px">Nobody has these yet. When your own tasks are done, tap <b>Take it</b> and it becomes yours.</p><div class="rail">'+free.map(t=>ticket(t,ro)).join('')+'</div>';
   h+=sec('Done',done);
-  if(!ro)h+='<div style="margin-top:28px" class="row"><button id="handBtn">✍️ Write handover note</button></div>';
+  if(!ro)h+='<div style="margin-top:28px" class="row"><button id="handBtn">✍️ Write handover note</button><button id="cntBtn">🥗 Count dressing stock</button></div>';
   main().innerHTML=h+'</div>';bindDayer('#/day/');bindTickets();bindHelp();
-  if($('#handBtn'))$('#handBtn').onclick=()=>go('#/handover');
+  if($('#handBtn'))$('#handBtn').onclick=()=>go('#/handover');if($('#cntBtn'))$('#cntBtn').onclick=()=>go('#/count');
   bindPush();
   main().querySelectorAll('[data-pa]').forEach(b=>b.onclick=()=>upd(b.dataset.id,{partner_status:b.dataset.pa}).then(()=>toast(b.dataset.pa==='accepted'?'Confirmed – thanks!':'Noted – it counts for them only.')))}
 
@@ -299,7 +301,7 @@ function renderBoard(){const d=st.day,ts=st.tasks;
   const n=ts.length,done=ts.filter(t=>t.status==='done').length,doing=ts.filter(t=>t.status==='doing'||t.status==='paused').length,late=ts.filter(t=>['late','donelate'].includes(timing(t))).length;
   const mins=ts.reduce((a,t)=>a+elapsed(t),0)/60000;
   let h='<div class="band"><div class="dayer"><button data-aday="'+addDays(d,-1)+'" aria-label="Previous day">‹</button><b>'+(d===today()?'Today · ':'')+dayLabel(d)+'</b><button data-aday="'+addDays(d,1)+'" aria-label="Next day">›</button></div>';
-  h+=carryCard(d);
+  h+=carryCard(d)+missingCard();
   h+='<div class="row between"><h1>Prep board</h1><input type="date" id="dpick" value="'+d+'" aria-label="Pick a day"></div>';
   h+='<div class="kpis">'+[['Tasks',n],['Done',done],['In progress',doing],['Late',late],['Complete',n?Math.round(done/n*100)+'%':'–'],['Minutes logged',Math.round(mins)]].map(k=>'<div class="kpi"><span class="small mute">'+k[0]+'</span><b>'+k[1]+'</b></div>').join('')+'</div>';
   h+='<div class="bar" aria-label="Progress">'+(n?'<span style="width:'+done/n*100+'%;background:var(--green)"></span><span style="width:'+doing/n*100+'%;background:var(--amber)"></span>':'')+'</div><p class="small mute" style="margin:6px 0 0"><span style="color:var(--green)">■</span> done &nbsp;<span style="color:var(--amber)">■</span> in progress &nbsp;■ not started</p>';
@@ -329,8 +331,9 @@ function renderBoard(){const d=st.day,ts=st.tasks;
 
 function dressBlock(){const ds=st.tasks.filter(t=>act(t)==='dressing');if(!ds.length)return'';
   const made=ds.filter(t=>t.status==='done').reduce((a,t)=>a+(+t.done_qty||0),0),min=ds.reduce((a,t)=>a+(+t.qty||0),0);
-  return '<h2>Dressings <span class="small mute">'+fmtNum(made)+' cups filled · min '+fmtNum(min)+'</span></h2><div class="scroll"><table class="stack"><thead><tr><th>Dressing</th><th class="n">Min cups</th><th class="n">Cups filled</th><th>Status</th><th>Notion stock</th></tr></thead><tbody>'+
-  ds.map(t=>{const d=t.status==='done',q=+t.done_qty||0;return '<tr><td data-l="Dressing"><b>'+esc(t.item)+'</b></td><td data-l="Min cups" class="n">'+fmtNum(t.qty)+'</td><td data-l="Cups filled" class="n">'+(d?'<b>'+fmtNum(q)+'</b>'+(q<+t.qty?' <span class="pill paused">below min</span>':''):'')+'</td><td data-l="Status"><span class="pill '+t.status+'">'+({todo:'Not started',doing:'In progress',paused:'Paused',done:'Done'})[t.status]+'</span></td><td data-l="Notion" class="small">'+(t.synced?'<span class="pill done">'+esc(t.notion_date||'')+' added ✓</span>':t.sync_error?'<span class="pill paused">'+esc(t.sync_error)+'</span>':d?'Waiting to send':'<span class="mute">–</span>')+'</td></tr>'}).join('')+'</tbody></table></div>'+
+  return '<h2>Dressings <span class="small mute">'+fmtNum(made)+' cups filled · min '+fmtNum(min)+'</span></h2><div class="scroll"><table class="stack"><thead><tr><th>Dressing</th><th class="n">Min cups</th><th class="n">Cups filled</th><th>Status</th>'+(C.NOTION_SYNC?'<th>Notion stock</th>':'')+'</tr></thead><tbody>'+
+  ds.map(t=>{const d=t.status==='done',q=+t.done_qty||0;return '<tr><td data-l="Dressing"><b>'+esc(t.item)+'</b></td><td data-l="Min cups" class="n">'+fmtNum(t.qty)+'</td><td data-l="Cups filled" class="n">'+(d?'<b>'+fmtNum(q)+'</b>'+(q<+t.qty?' <span class="pill paused">below min</span>':''):'')+'</td><td data-l="Status"><span class="pill '+t.status+'">'+({todo:'Not started',doing:'In progress',paused:'Paused',done:'Done'})[t.status]+'</span></td>'+(C.NOTION_SYNC?'<td data-l="Notion" class="small">'+(t.synced?'<span class="pill done">'+esc(t.notion_date||'')+' added ✓</span>':t.sync_error?'<span class="pill paused">'+esc(t.sync_error)+'</span>':d?'Waiting to send':'<span class="mute">–</span>')+'</td>':'')+'</tr>'}).join('')+'</tbody></table></div>'+
+  (C.NOTION_SYNC?'':'<div class="row" style="margin-top:10px"><a href="#/admin/dressings" class="pill" style="text-decoration:none;padding:8px 14px">Dressing stock ›</a><span class="small mute">Cups filled go into the stock automatically.</span></div>')+
   (C.NOTION_SYNC?'<div class="row" style="margin-top:10px"><button id="syncBtn">Send dressings to Notion now</button><span class="small mute">Cups filled go to “Produced (actual)” in the Dressing Stock Log, on the next working day’s row.</span></div>':'')}
 
 function bindBoard(){const m=main();if($('#carryBtn'))$('#carryBtn').onclick=moveUnfinished;bindHelp();bindPush();
@@ -431,6 +434,90 @@ function taskDialog(t,rec){const dlg=$('#dlg');const isNew=!t;t=t||{item:'',qty:
         else{await DB.updateTask(t.id,o);const d=changeText(t,o);
           if(o.assignee&&o.assignee!==t.assignee)DB.notify({kind:'tasks',mode:'new',task_ids:[t.id]});else if(d)DB.notify({kind:'tasks',mode:'updated',task_ids:[t.id],detail:d})}toast(isNew?'Task added.':'Task saved.');refresh()}}catch(e){err(e)}};
   dlg.returnValue='';dlg.showModal();setTimeout(()=>$('#f_item').focus(),30)}
+
+/* ---------------- dressing stock ---------------- */
+const dKey=n=>String(n||'').trim().toLowerCase().replace(/\s+/g,' ');
+function stockCalc(moves,name,upto){let v=0;for(const m of moves){if(m.name!==name||m.date>upto)continue;if(m.kind==='count')v=+m.qty;else if(m.kind==='produced')v+=+m.qty;else v-=+m.qty}return v}
+function parseNeeds(txt){const out=[];for(let l of txt.split(/\r?\n/)){l=l.trim();if(!l)continue;let q=null,n='';
+  let m=l.match(/^([\d.,]+)\s*(?:cups?|pcs|x)?\s+(.+)$/i);if(m){q=parseFloat(m[1].replace(',','.'));n=m[2]}else{m=l.match(/^(.+?)[\s|:\t]+([\d.,]+)\s*(?:cups?)?$/i);if(m){n=m[1];q=parseFloat(m[2].replace(',','.'))}}
+  n=n.replace(/\|/g,' ').replace(/\s+/g,' ').trim();if(n&&q>=0)out.push({name:dKey(n),label:n,need:q})}return out}
+let dPlan=null;
+const DELIV=()=>C.DELIVERY_DAYS||[1,2,3,4,5];
+function consMissing(moves){if(!moves.length)return[];const first=moves.reduce((a,m)=>m.date<a?m.date:a,moves[0].date),t=today(),out=[];
+  for(let i=6;i>=0;i--){const d=addDays(t,-i);if(d<first||!DELIV().includes(U.dow(d)))continue;if(!moves.some(m=>m.kind==='used'&&m.date===d))out.push(d)}return out}
+async function loadMissing(force){if(!isAdmin())return;if(!force&&st.missAt&&Date.now()-st.missAt<60000)return;st.missAt=Date.now();
+  try{const ms=await DB.dressingMoves();const m=consMissing(ms);const ch=JSON.stringify(m)!==JSON.stringify(st.missing||[]);st.missing=m;if(ch)render()}catch(e){console.warn('dressing moves',e)}}
+function missingCard(){const m=st.missing||[];if(!m.length||route().a==='dressings')return'';
+  return '<div class="card alert"><h3>🥗 Dressing consumption missing</h3>Enter how many cups were really used on <b>'+m.map(dayLabel).join(', ')+'</b> – until then the stock is not confirmed.<div style="margin-top:10px"><a class="pill late" href="#/admin/dressings" style="text-decoration:none;padding:8px 14px;font-size:15px">Enter consumption ›</a></div></div>'}
+async function renderDressings(){const keep={day:$('#dp_day')?.value,buf:$('#dp_buf')?.value,txt:$('#dp_txt')?.value,ctxt:$('#cs_txt')?.value};main().innerHTML='<div class="band"><p class="mute">Loading stock…</p></div>';
+  let moves=[],labels=[];try{[moves,labels]=await Promise.all([DB.dressingMoves(),DB.dressingLabels()])}catch(e){main().innerHTML='<div class="band"><div class="empty">Could not load: '+esc(e.message)+'. Did you run 05_dressing_stock.sql and 06_dressing_count.sql in Supabase?</div></div>';return}
+  const t=today(),label={};for(const l of labels)label[l.name]=l.label;for(const m of moves)if(!m.name.startsWith('__')&&!label[m.name])label[m.name]=m.label||m.name;
+  const all=Object.keys(label).sort((a,b)=>label[a].localeCompare(label[b]));const miss=consMissing(moves);st.missing=miss;st.missAt=Date.now();
+  const sum=(n,k,f)=>moves.filter(m=>m.name===n&&m.kind===k&&f(m.date)).reduce((a,m)=>a+(+m.qty),0);
+  const lastCount=n=>[...moves].reverse().find(m=>m.name===n&&m.kind==='count');
+  const prepDay=keep.day||t;const buf=keep.buf!=null?+keep.buf:([4,5].includes(U.dow(prepDay))?0:10);
+  const sign=v=>(v>0?'+':v<0?'−':'±')+fmtNum(Math.abs(v));
+  let h='<div class="band"><h1>Dressing stock</h1><p class="mute" style="margin-top:0">Cups only, real numbers only: cups made by the team (automatic), consumption you enter, and real counts.</p>';
+  // consumption
+  const cDay=miss[0]||t;
+  h+='<h2 id="cons">Real consumption'+(miss.length?' <span class="pill late">'+miss.length+' day'+(miss.length>1?'s':'')+' missing</span>':' <span class="pill done">up to date</span>')+'</h2>'+
+    (miss.length?'<p style="margin-top:0">Missing: <b>'+miss.map(dayLabel).join(', ')+'</b></p>':'')+
+    '<div class="form"><label>Day<input type="date" id="cs_day" value="'+cDay+'"></label></div><label style="display:block;margin-top:10px">Cups really used – one dressing per line<textarea id="cs_txt" data-keep placeholder="118 Caesar dressing\n97 Peanut dressing">'+esc(keep.ctxt||'')+'</textarea></label>'+
+    '<div class="row" style="margin-top:10px"><button class="pri" id="cs_save">Save consumption</button><button id="cs_none">No dressings used this day</button></div><div id="cs_out" class="small mute"></div>';
+  // stock
+  h+='<h2>Stock now'+(miss.length?' <span class="pill paused">not confirmed</span>':'')+'</h2>'+(all.length?'<div class="scroll"><table class="stack"><thead><tr><th>Dressing</th><th class="n">In stock</th><th class="n">Made today</th><th class="n">Used today</th><th>Last real count</th><th>Count now</th></tr></thead><tbody>'+
+    all.map(n=>{const now=stockCalc(moves,n,t),mt=sum(n,'produced',d=>d===t),ut=sum(n,'used',d=>d===t),lc=lastCount(n);const diff=lc&&lc.expected!=null?(+lc.qty)-(+lc.expected):null;
+      return '<tr><td data-l="Dressing"><b>'+esc(label[n])+'</b></td><td data-l="In stock" class="n"><b style="font-size:18px'+(now<0?';color:var(--red)':'')+'">'+fmtNum(now)+'</b></td><td data-l="Made today" class="n">'+(mt?'+'+fmtNum(mt):'')+'</td><td data-l="Used today" class="n">'+(ut?'−'+fmtNum(ut):'')+'</td>'+
+      '<td data-l="Last real count">'+(lc?fmtNum(lc.qty)+' <span class="small mute">'+dayLabel(lc.date)+'</span>'+(diff!=null&&diff!==0?' <span class="pill '+(diff<0?'late':'done')+'" title="Counted minus expected">'+sign(diff)+'</span>':''):'<span class="mute">–</span>')+'</td>'+
+      '<td data-l="Count now"><div class="btns"><input type="number" inputmode="numeric" min="0" step="1" data-cnt="'+esc(n)+'" placeholder="cups" style="width:86px" aria-label="Real count"><button data-cs="'+esc(n)+'">Set</button></div></td></tr>'}).join('')+'</tbody></table></div>'
+    +'<p class="small mute">The team can also count from their phones (button “Count dressing stock”). Red difference = fewer cups than expected (waste, breakage, mistakes).</p>':'<div class="empty">No dressings yet. They appear when a dressing task is finished.</div>');
+  // plan
+  h+='<h2>Plan production</h2><div class="form"><label>Prep day<input type="date" id="dp_day" value="'+prepDay+'"></label><label>Extra<select id="dp_buf"><option value="10"'+(buf===10?' selected':'')+'>+10 %</option><option value="0"'+(buf===0?' selected':'')+'>0 % (exact)</option></select></label></div>'+
+    '<label style="display:block;margin-top:12px">What is needed – one dressing per line<textarea id="dp_txt" data-keep placeholder="150 Caesar dressing\n120 Peanut dressing">'+esc(keep.txt||'')+'</textarea></label>'+
+    '<div class="row" style="margin-top:10px"><button class="pri" id="dp_calc">Calculate</button></div><div id="dp_out"></div>';
+  // history
+  const hist=[...moves].filter(m=>m.kind!=='produced').reverse().slice(0,30);
+  h+='<h2>Counts and consumption</h2>'+(hist.length?'<div class="scroll"><table class="stack"><thead><tr><th>Day</th><th>Dressing</th><th>What</th><th class="n">Cups</th><th class="n">Difference</th><th></th></tr></thead><tbody>'+hist.map(m=>{const df=m.kind==='count'&&m.expected!=null?(+m.qty)-(+m.expected):null;
+    return '<tr><td data-l="Day">'+dayLabel(m.date)+'</td><td data-l="Dressing">'+(m.name==='__none__'?'<span class="mute">all</span>':esc(m.label||m.name))+'</td><td data-l="What">'+(m.kind==='count'?'Real count · '+esc(pName(m.created_by)||''):m.name==='__none__'?'No consumption':'Used')+'</td><td data-l="Cups" class="n">'+fmtNum(m.qty)+'</td><td data-l="Difference" class="n">'+(df!=null?'<span class="pill '+(df<0?'late':df>0?'done':'')+'">'+sign(df)+'</span> <span class="small mute">exp. '+fmtNum(m.expected)+'</span>':'')+'</td><td data-l=""><button data-dmv="'+m.id+'" aria-label="Delete">✕</button></td></tr>'}).join('')+'</tbody></table></div>':'<p class="mute">Nothing yet.</p>')+'</div>';
+  main().innerHTML=h;
+  // consumption actions
+  const saveCons=async rows=>{const d=$('#cs_day').value;if(!d)return;try{await DB.setConsumption(d,rows);$('#cs_txt').value='';delete $('#cs_txt').dataset.dirty;toast('Consumption saved for '+dayLabel(d)+'.');st.missAt=0;renderDressings()}catch(e){err(e)}};
+  $('#cs_save').onclick=()=>{const rows=parseNeeds($('#cs_txt').value);if(!rows.length){$('#cs_out').textContent='Write at least one line, e.g. 118 Caesar dressing';return}
+    const unknown=rows.filter(r=>!label[r.name]).map(r=>r.label);if(unknown.length&&!$('#cs_save').dataset.sure){$('#cs_save').dataset.sure=1;$('#cs_out').innerHTML='<b style="color:var(--red)">Not known: '+esc(unknown.join(', '))+'</b> – check the spelling, or tap Save again to keep it.';return}
+    saveCons(rows.map(r=>({date:$('#cs_day').value,name:r.name,label:r.label,kind:'used',qty:r.need})))};
+  $('#cs_none').onclick=()=>saveCons([{date:$('#cs_day').value,name:'__none__',label:'none',kind:'used',qty:0}]);
+  // plan actions
+  const draw=()=>{const needs=parseNeeds($('#dp_txt').value),pd=$('#dp_day').value||t,b=+$('#dp_buf').value/100;if(!needs.length){$('#dp_out').innerHTML='';dPlan=null;return}
+    const rows=needs.map(x=>{const stock=stockCalc(moves,x.name,t),want=Math.ceil(x.need*(1+b)),make=Math.max(0,want-Math.max(0,stock));return {...x,stock,want,make,isNew:!label[x.name]}});dPlan={rows,pd};
+    $('#dp_out').innerHTML=(miss.length?'<div class="card alert" style="margin-top:12px">Stock is <b>not confirmed</b> – consumption missing for '+miss.map(dayLabel).join(', ')+'. Enter it first for exact numbers.</div>':'')+
+      '<div class="scroll" style="margin-top:12px"><table class="stack"><thead><tr><th>Dressing</th><th class="n">Needed</th><th class="n">With extra</th><th class="n">In stock</th><th class="n">To produce</th></tr></thead><tbody>'+rows.map(r=>'<tr><td data-l="Dressing"><b>'+esc(r.label)+'</b>'+(r.isNew?' <span class="pill paused" title="Not seen before – check the spelling">new name</span>':'')+'</td><td data-l="Needed" class="n">'+fmtNum(r.need)+'</td><td data-l="With extra" class="n">'+fmtNum(r.want)+'</td><td data-l="In stock" class="n">'+fmtNum(r.stock)+'</td><td data-l="To produce" class="n"><b style="font-size:18px">'+fmtNum(r.make)+'</b></td></tr>').join('')+'</tbody></table></div>'+
+      '<div class="row" style="margin-top:8px"><button class="pri" id="dp_add">Add '+rows.filter(r=>r.make>0).length+' dressing tasks to '+dayLabel(pd)+'</button></div><p class="small mute">Planning does not change the stock – only real consumption and counts do.</p>';
+    $('#dp_add').onclick=savePlan};
+  $('#dp_calc').onclick=draw;$('#dp_buf').onchange=draw;$('#dp_day').onchange=()=>{const w=U.dow($('#dp_day').value);$('#dp_buf').value=[4,5].includes(w)?'0':'10';draw()};
+  if($('#dp_txt').value.trim())draw();
+  main().querySelectorAll('[data-cs]').forEach(b=>b.onclick=async()=>{const n=b.dataset.cs,inp=main().querySelector('[data-cnt="'+CSS.escape(n)+'"]'),v=parseFloat(inp.value);if(!(v>=0)){inp.focus();return}
+    try{const exp=await DB.countDressing(label[n]||n,v,t);toast('Stock set: '+(label[n]||n)+' = '+fmtNum(v)+' cups (expected '+fmtNum(exp)+')');renderDressings()}catch(e){err(e)}});
+  main().querySelectorAll('[data-dmv]').forEach(b=>b.onclick=async()=>{if(!b.dataset.sure){b.dataset.sure=1;b.textContent='Sure?';setTimeout(()=>{b.textContent='✕';delete b.dataset.sure},3000);return}try{await DB.deleteMove(b.dataset.dmv);st.missAt=0;renderDressings()}catch(e){err(e)}})}
+async function savePlan(){if(!dPlan)return;const {rows,pd}=dPlan;
+  try{const ts=await DB.tasks(pd);let base=Math.max(0,...ts.map(x=>x.sort||0));const ins=rows.filter(r=>r.make>0).map(r=>({date:pd,sort:++base,item:r.label,qty:r.make,unit:'cups',action:'dressing'}));
+    for(const r of rows)if(!isDress(r.name)){st.dress.push(r.name);DB.setDressingName(r.label,true).catch(console.warn)}
+    if(ins.length){const nw=await DB.insertTasks(ins);DB.notify({kind:'tasks',mode:'new',task_ids:nw.map(x=>x.id)})}
+    toast(ins.length?ins.length+' dressing task'+(ins.length>1?'s':'')+' added to '+dayLabel(pd)+' – assign them on the Today board.':'Nothing to produce – stock covers it.');
+    $('#dp_txt').value='';delete $('#dp_txt').dataset.dirty;dPlan=null;renderDressings()}catch(e){err(e)}}
+
+/* ---------------- dressing count (everyone) ---------------- */
+async function renderCount(){main().innerHTML='<div class="band"><p class="mute">Loading…</p></div>';let labels=[];try{labels=await DB.dressingLabels()}catch(e){main().innerHTML='<div class="band"><div class="empty">Could not load the dressings: '+esc(e.message)+'</div></div>';return}
+  st.counted=st.counted||[];
+  main().innerHTML='<div class="band"><h1>Count dressing stock</h1><p class="mute" style="margin-top:0">Count the full cups in the fridge, choose the dressing, write the number, Save. One dressing at a time.</p>'+
+    '<div class="form" style="grid-template-columns:1fr"><label>Dressing<select id="ct_n"><option value="">Choose…</option>'+labels.map(l=>'<option value="'+esc(l.label)+'">'+esc(l.label)+'</option>').join('')+'<option value="__other">Other (not in the list)…</option></select></label>'+
+    '<label id="ct_ow" hidden>Name of the dressing<input id="ct_o" placeholder="e.g. Teriyaki ponzu paper"></label>'+
+    '<label>Full cups<input id="ct_q" type="number" inputmode="numeric" min="0" step="1" style="font-size:28px;min-height:64px;font-weight:800"></label></div>'+
+    '<div class="row" style="margin-top:12px"><button class="pri" id="ct_s" style="flex:1;min-height:60px;font-size:18px">Save count</button></div><p id="ct_m" class="small" role="status"></p>'+
+    (st.counted.length?'<h2>Saved now</h2>'+st.counted.map(c=>'<div class="card" style="margin:6px 0">✓ <b>'+esc(c.l)+'</b> – '+fmtNum(c.q)+' cups <span class="mute small">'+c.at+'</span></div>').join(''):'')+'</div>';
+  $('#ct_n').onchange=e=>{$('#ct_ow').hidden=e.target.value!=='__other';if(e.target.value)$('#ct_q').focus()};
+  $('#ct_s').onclick=async()=>{let n=$('#ct_n').value;if(n==='__other')n=$('#ct_o').value.trim();const q=parseFloat($('#ct_q').value);
+    if(!n){$('#ct_m').textContent='Choose a dressing first.';return}if(!(q>=0)){$('#ct_m').textContent='Write the number of cups.';$('#ct_q').focus();return}
+    $('#ct_s').disabled=true;try{await DB.countDressing(n,q,today());st.counted.unshift({l:n,q,at:hm(Date.now())});toast('Saved: '+n+' – '+fmtNum(q)+' cups');renderCount()}catch(e){err(e);$('#ct_s').disabled=false}}}
 
 /* ---------------- week ---------------- */
 async function renderWeek(start){const t=today();if(!start){const d=new Date(t+'T12:00:00');d.setDate(d.getDate()-((d.getDay()+6)%7));start=U.ymd(d)}
