@@ -57,7 +57,7 @@ async function renderList(admin,silent){admin=admin&&isAdmin();if(!silent)main()
     const n=ts.length,dn=ts.filter(x=>x.status==='done').length,run=ts.filter(x=>x.status==='doing'||x.status==='paused'),open=ts.filter(x=>x.status==='todo'&&!x.assignee&&!x.worker).length,help=ts.filter(x=>x.help_status==='open'&&x.status!=='done');
     const dl=e.ready_time?K.U.readyMs(e.date,e.ready_time):null,late=dl&&Date.now()>dl&&dn<n,soon=dl&&!late&&dn<n&&dl-Date.now()<3600e3;
     const st=dn===n?'<span class="pill done">✓ Done</span>':late?'<span class="pill late">Late</span>':run.length||dn?'<span class="pill doing">In progress</span>':'<span class="pill">Not started</span>';
-    const who=[...new Set(ts.map(x=>K.pName(x.worker||x.assignee)).filter(Boolean))];
+    const who=[...new Set(ts.flatMap(x=>x.worker?[x.worker]:(x.team&&x.team.length?x.team:[x.assignee])).map(K.pName).filter(Boolean))];
     return '<div style="margin-top:10px"><div class="row" style="gap:6px">'+st+(soon?'<span class="pill soon">⏰ less than 1 h left</span>':'')+(help.length?'<span class="pill late">🆘 '+help.length+' help</span>':'')+'<span class="small"><b>'+dn+'/'+n+'</b> done'+(run.length?' · '+run.length+' in progress':'')+(open?' · <b style="color:var(--red)">'+open+' not assigned</b>':'')+'</span></div>'+
       '<div class="bar" style="height:10px;margin:6px 0"><span style="width:'+dn/n*100+'%;background:var(--green)"></span><span style="width:'+run.length/n*100+'%;background:var(--amber)"></span></div>'+
       (run.length?'<div class="small">Now: '+run.map(x=>esc(K.pName(x.worker))+' – '+esc(x.item.replace(' ('+e.company+')',''))).join(' · ')+'</div>':'')+
@@ -96,14 +96,36 @@ async function renderList(admin,silent){admin=admin&&isAdmin();if(!silent)main()
 async function assignTasks(e){const dlg=$('#dlg');let ts=[];
   try{ts=(await DB.tasks(e.date)).filter(t=>t.area==='catering'&&String(t.note||'').startsWith('Catering: '+e.company))}catch(x){return err(x)}
   if(!ts.length){toast('No prep tasks for this catering yet – tap 📋 Prep tasks first.');return}
-  const ppl=await team(),opt=sel=>'<option value="">Not assigned</option>'+ppl.map(p=>'<option value="'+p.id+'"'+(p.id===sel?' selected':'')+'>'+esc(p.name)+'</option>').join('');
+  const ppl=await team(),pn=id=>(ppl.find(p=>p.id===id)||{}).name||'';
+  const isTeam=t=>(t.team||[]).length>1;
+  let picked=[...new Set(ts.filter(isTeam).flatMap(t=>t.team))];
+  if(!picked.length)picked=[...new Set(ts.map(t=>t.assignee).filter(Boolean))];
+  const cur=t=>isTeam(t)?'team':(t.assignee||'');
+  const opt=(sel)=>'<option value="">Not assigned</option>'+(picked.length>1?'<option value="team"'+(sel==='team'?' selected':'')+'>👥 Team ('+picked.length+')</option>':'')+ppl.map(p=>'<option value="'+p.id+'"'+(p.id===sel?' selected':'')+'>'+esc(p.name)+'</option>').join('');
   dlg.innerHTML='<form class="in" method="dialog" style="max-height:85vh;overflow:auto"><h2>Assign · '+esc(e.company)+'</h2><p class="mute small" style="margin-top:0">'+ts.length+' tasks · ready by '+esc(when(e))+'. Each person sees them in their <b>Catering</b> tab.</p>'+
-   '<div class="row"><select id="as_all" style="flex:1">'+opt('')+'</select><button type="button" id="as_apply">Give all to this person</button></div>'+
-   '<table style="margin-top:10px"><tbody>'+ts.map(t=>'<tr><td>'+esc(t.item.replace(' ('+e.company+')',''))+'<br><span class="small mute">'+(t.action==='task'?'':fmtNum(t.qty)+' '+esc(t.unit||''))+(t.status!=='todo'?' · '+esc(t.status):'')+'</span></td><td><select data-at="'+t.id+'"'+(t.status!=='todo'?' disabled title="Already started"':'')+'>'+opt(t.assignee||t.worker||'')+'</select></td></tr>').join('')+'</tbody></table>'+
+   '<h3 style="margin:10px 0 6px">1 · Who works on it? <span class="small mute">(tick one or more)</span></h3><div class="row" id="as_ppl" style="gap:6px">'+ppl.map(p=>'<label style="display:inline-flex;align-items:center;gap:6px;padding:8px 12px;border:1px solid var(--line,#ccc);border-radius:999px;font-size:15px;font-weight:700;cursor:pointer;white-space:nowrap"><input type="checkbox" value="'+p.id+'"'+(picked.includes(p.id)?' checked':'')+' style="width:20px;height:20px;margin:0"> '+esc(p.name)+'</label>').join('')+'</div>'+
+   '<h3 style="margin:14px 0 6px">2 · How?</h3><div class="row" style="gap:6px"><button type="button" id="as_share" style="flex:1;min-height:52px;height:auto;white-space:normal;padding:8px">👥 Together<br><span class="small mute">anyone of them can start any task</span></button><button type="button" id="as_split" style="flex:1;min-height:52px;height:auto;white-space:normal;padding:8px">➗ Split<br><span class="small mute">one person per task, evenly</span></button></div>'+
+   '<h3 style="margin:14px 0 0">3 · Check or change per task</h3>'+
+   '<table style="margin-top:6px"><tbody>'+ts.map(t=>'<tr><td>'+esc(t.item.replace(' ('+e.company+')',''))+'<br><span class="small mute">'+(t.action==='task'?'':fmtNum(t.qty)+' '+esc(t.unit||''))+(t.status!=='todo'?' · '+esc(t.status):'')+'</span></td><td><select data-at="'+t.id+'"'+(t.status!=='todo'?' disabled title="Already started"':'')+'>'+opt(cur(t))+'</select></td></tr>').join('')+'</tbody></table>'+
    '<div class="row" style="margin-top:14px;position:sticky;bottom:0;background:var(--bg);padding:8px 0"><button class="pri" value="ok">Save</button><button value="cancel" formnovalidate>Cancel</button></div></form>';
-  dlg.querySelector('#as_apply').onclick=()=>{const v=$('#as_all').value;dlg.querySelectorAll('[data-at]:not([disabled])').forEach(s=>s.value=v)};
-  dlg.onclose=async()=>{if(dlg.returnValue!=='ok')return;const ch=[];dlg.querySelectorAll('[data-at]:not([disabled])').forEach(s=>{const t=ts.find(x=>x.id===s.dataset.at);if((t.assignee||'')!==s.value)ch.push([t.id,s.value||null])});
-    if(!ch.length)return;try{for(const [id,who] of ch)await DB.updateTask(id,{assignee:who});DB.notify({kind:'tasks',mode:'new',task_ids:ch.filter(c=>c[1]).map(c=>c[0])});toast(ch.length+' task'+(ch.length>1?'s':'')+' assigned.')}catch(x){err(x)}};
+  const sels=()=>[...dlg.querySelectorAll('[data-at]:not([disabled])')];
+  const refresh=()=>{picked=[...dlg.querySelectorAll('#as_ppl input:checked')].map(i=>i.value);
+    dlg.querySelectorAll('[data-at]').forEach(s=>{const v=s.value==='team'&&picked.length<2?(picked[0]||''):s.value;s.innerHTML=opt(v);s.value=v})};
+  dlg.querySelectorAll('#as_ppl input').forEach(i=>i.onchange=refresh);
+  dlg.querySelector('#as_share').onclick=()=>{refresh();if(!picked.length)return toast('Tick at least one person.');sels().forEach(s=>s.value=picked.length>1?'team':picked[0])};
+  dlg.querySelector('#as_split').onclick=()=>{refresh();if(!picked.length)return toast('Tick at least one person.');
+    const load={};picked.forEach(p=>load[p]=0);
+    const rows=sels().map(s=>({s,t:ts.find(x=>x.id===s.dataset.at)})).sort((a,b)=>(+b.t.qty||0)-(+a.t.qty||0));
+    // biggest tasks first, always to whoever has the fewest tasks so far
+    rows.forEach(r=>{const p=picked.reduce((m,x)=>load[x]<load[m]?x:m,picked[0]);r.s.value=p;load[p]++});
+    toast(picked.map(p=>pn(p).split(' ')[0]+': '+load[p]).join(' · '))};
+  dlg.onclose=async()=>{if(dlg.returnValue!=='ok')return;const ch=[];
+    sels().forEach(s=>{const t=ts.find(x=>x.id===s.dataset.at);let patch;
+      if(s.value==='team')patch={assignee:picked[0],team:picked.slice()};else patch={assignee:s.value||null,team:null};
+      const same=(t.assignee||null)===patch.assignee&&JSON.stringify(isTeam(t)?t.team:null)===JSON.stringify(patch.team);
+      if(!same){if(!patch.team&&!(t.team||[]).length)delete patch.team;ch.push([t.id,patch])}});
+    if(!ch.length)return;try{for(const [id,p] of ch)await DB.updateTask(id,p);DB.notify({kind:'tasks',mode:'new',task_ids:ch.filter(c=>c[1].assignee).map(c=>c[0])});toast(ch.length+' task'+(ch.length>1?'s':'')+' assigned.')}
+    catch(x){err(/team/.test(x.message||'')?new Error('Run 09_team.sql in Supabase first.'):x)}};
   dlg.returnValue='';dlg.showModal()}
 
 /* ---------- catering (company) editor ---------- */
@@ -252,5 +274,24 @@ const css=document.createElement('style');css.textContent=`
 @media print{@page{size:A4;margin:10mm}body{background:#fff}#toast,#note,#main>.band.noprint{display:none!important}.sheet{box-shadow:none;margin:0;max-width:none;padding:0;border-radius:0;page-break-after:always;break-after:page}.sheet:last-child{page-break-after:auto;break-after:auto}.sh-main{grid-template-columns:62mm minmax(0,1fr)}.sh-photo,.sh-big,.sh-tags span{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
 `;document.head.appendChild(css);
 
-window.PrepCatering={render,parseIngredients,makePdf};
+
+/* ---------- operators: open the recipes of their catering ---------- */
+async function eventsOn(d){try{return await DB.cEvents(d,d)}catch(e){return []}}
+const compOf=t=>String(t.note||'').replace(/^Catering:\s*/,'').trim();
+async function dayCards(d,el,ts){if(!el)return;const comps=[...new Set((ts||[]).filter(t=>t.area==='catering').map(compOf).filter(Boolean))];
+  const es=(await eventsOn(d)).filter(e=>!comps.length||comps.includes(e.company));if(!es.length){el.innerHTML='';return}
+  const rs=await recipes().catch(()=>[]),R=id=>rs.find(x=>x.id===id);
+  el.innerHTML=es.map(e=>{const items=(e.items||[]).filter(i=>R(i.recipe_id));
+    return '<div class="card" style="margin:10px 0"><h3 style="margin:0 0 4px">🍽 '+esc(e.company)+'</h3><div class="row" style="gap:6px"><span class="pill soon">⏰ Ready by '+esc(when(e))+'</span>'+(e.offer?'<button class="sm ghost" data-of="'+esc(e.offer)+'">📎 '+esc(e.offer_name||'Offer')+'</button>':'')+'</div>'+
+      (e.note?'<div class="small mute" style="margin-top:4px">'+esc(e.note)+'</div>':'')+
+      '<div style="margin-top:8px">'+items.map(i=>'<div class="row between" style="padding:6px 0;border-bottom:1px solid #0001"><span><b>'+esc(R(i.recipe_id).name)+'</b> × '+fmtNum(i.portions)+'</span><button class="sm" data-gopr="#/print/'+i.recipe_id+'/'+i.portions+'/'+e.id+'">📖 Recipe</button></div>').join('')+'</div>'+
+      '<div class="row" style="margin-top:10px"><button class="pri" data-gopr="#/print/event/'+e.id+'" style="flex:1;min-height:50px">📖 All recipes · 🖨 Print / PDF</button></div></div>'}).join('');
+  el.querySelectorAll('[data-gopr]').forEach(b=>b.onclick=()=>go(b.dataset.gopr));
+  el.querySelectorAll('[data-of]').forEach(b=>b.onclick=async()=>{const u=await fileUrl(b.dataset.of);if(u)window.open(u,'_blank')})}
+async function openFor(t){const c=compOf(t);const e=(await eventsOn(t.date)).find(x=>x.company===c);
+  if(!e){toast('Catering not found – ask the manager.');return}
+  const rs=await recipes().catch(()=>[]);const item=String(t.item||'').toLowerCase();
+  const hit=(e.items||[]).map(i=>({i,r:rs.find(x=>x.id===i.recipe_id)})).filter(o=>o.r&&item.includes(o.r.name.toLowerCase()));
+  go(hit.length===1?'#/print/'+hit[0].r.id+'/'+hit[0].i.portions+'/'+e.id:'#/print/event/'+e.id)}
+window.PrepCatering={render,parseIngredients,makePdf,dayCards,openFor};
 })();

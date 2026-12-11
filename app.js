@@ -22,7 +22,9 @@ const rate=t=>t.status==='done'&&+t.done_qty>0&&t.minutes>0?t.minutes/+t.done_qt
 const tag=t=>'<span class="tag '+act(t)+'">'+ACT[act(t)]+'</span>';
 const qtyTxt=t=>act(t)==='task'?'':act(t)==='dressing'?fmtNum(t.qty)+' cups':fmtNum(t.qty)+' '+esc(t.unit||'');
 const isDress=n=>st.dress.includes(String(n||'').trim().toLowerCase());
-const mine=t=>t.assignee===st.me.id||t.worker===st.me.id||(t.partner===st.me.id&&t.partner_status==='accepted');
+const inTeam=t=>(t.team||[]).includes(st.me.id);
+const teamTxt=t=>(t.team||[]).length>1?t.team.map(id=>pName(id).split(' ')[0]).filter(Boolean).join(' + '):'';
+const mine=t=>t.assignee===st.me.id||inTeam(t)||t.worker===st.me.id||(t.partner===st.me.id&&t.partner_status==='accepted');
 const open=t=>!t.assignee&&!t.worker;
 function timing(t){const r=readyMs(t.date,t.ready_by);if(!r)return null;
   if(t.status==='done'){const f=Date.parse(t.finished_at);return f>r+60000?'donelate':'ontime'}
@@ -162,6 +164,7 @@ function renderHome(){const d=st.day,ro=d!==today()&&d!==addDays(today(),1),me=s
   if(!list.length)h+='<div class="empty">Nothing for you on this day yet.</div>';
   if(d===today()&&own.length&&!left&&free.length)h+='<div class="card hand"><h3>Your tasks are done 👏</h3>Take one of the <b>not assigned</b> tasks below.</div>';
   if(d===today()&&!left&&!free.length&&list.length)h+='<div class="card hand"><h3>All done for today? 👏</h3>Check tomorrow’s prep and work ahead.<div style="margin-top:8px"><button class="pri" data-day="'+addDays(d,1)+'">See tomorrow’s prep ›</button></div></div>';
+  if(area==='catering'&&list.length)h+='<div id="catDay"></div>';
   h+=sec('Urgent',urgent,'red')+sec('In progress',running)+sec(own.length?'Your tasks':'To do',todo)+'';
   if(free.length)h+='<div class="sec" style="margin-top:30px">Not assigned – for anyone</div><p class="mute small" style="margin:0 0 4px">Nobody has these yet. When your own tasks are done, tap <b>Take it</b> and it becomes yours.</p><div class="rail">'+free.map(t=>ticket(t,ro)).join('')+'</div>';
   h+=sec('Done',done);
@@ -170,6 +173,7 @@ function renderHome(){const d=st.day,ro=d!==today()&&d!==addDays(today(),1),me=s
   main().querySelectorAll('[data-harea]').forEach(b=>b.onclick=()=>{st.homeArea=b.dataset.harea;render()});
   if($('#handBtn'))$('#handBtn').onclick=()=>go('#/handover');if($('#cntBtn'))$('#cntBtn').onclick=()=>go('#/count');if($('#catBtn'))$('#catBtn').onclick=()=>go('#/catering');
   bindPush();
+  if($('#catDay')){const fill=(n)=>window.PrepCatering?window.PrepCatering.dayCards(d,$('#catDay'),list):n<40&&setTimeout(()=>fill(n+1),250);fill(0)}
   main().querySelectorAll('[data-pa]').forEach(b=>b.onclick=()=>upd(b.dataset.id,{partner_status:b.dataset.pa}).then(()=>toast(b.dataset.pa==='accepted'?'Confirmed – thanks!':'Noted – it counts for them only.')))}
 
 function ticket(t,ro){const me=st.me.id,b=st.busy.has(t.id)?' disabled':'',other=t.worker&&t.worker!==me;let a='';
@@ -193,7 +197,7 @@ function ticket(t,ro){const me=st.me.id,b=st.busy.has(t.id)?' disabled':'',other
     a='<div class="finish">'+(isT?'':'<label>'+(isD?'Cups filled':'How much did you make? ('+esc(t.unit||'')+')')+'<input type="number" inputmode="decimal" step="any" id="fq" value="'+esc(t.qty)+'"></label>')+
       '<label>Done with<select id="fp"><option value="">Just me</option>'+activePeople().filter(p=>p.id!==me).map(p=>'<option value="'+p.id+'"'+(p.id===t.helper&&t.help_status==='sent'?' selected':'')+'>'+esc(p.name)+'</option>').join('')+'</select></label>'+
       '<div class="row"><button class="go" data-a="conf" data-id="'+t.id+'"'+b+' style="flex:1;min-height:58px;font-size:18px">Confirm done</button><button data-a="cancel" style="min-height:58px">Back</button></div></div>'}
-  const meta=[t.urgent&&t.status!=='done'?'<span class="pill urgent">Urgent</span>':'',readyChip(t),open(t)?'<span class="pill">Not assigned</span>':'',t.assignee&&t.assignee!==me&&!other?'<span class="pill">For '+esc(pName(t.assignee))+'</span>':'',helpChip(t)].join('');
+  const meta=[t.urgent&&t.status!=='done'?'<span class="pill urgent">Urgent</span>':'',readyChip(t),open(t)?'<span class="pill">Not assigned</span>':'',teamTxt(t)&&!other?'<span class="pill">👥 '+esc(teamTxt(t))+'</span>':t.assignee&&t.assignee!==me&&!other?'<span class="pill">For '+esc(pName(t.assignee))+'</span>':'',helpChip(t),t.area==='catering'?'<button class="sm ghost" data-rcp="'+t.id+'" style="min-height:30px">📖 Recipe</button>':''].join('');
   return '<article class="tk '+t.status+(t.urgent?' urgent':'')+(open(t)&&t.status==='todo'?' free':'')+'"><div><h3>'+tag(t)+esc(t.item)+'</h3>'+(meta?'<div class="meta">'+meta+'</div>':'')+(t.note?'<div class="mute small" style="margin-top:4px">'+esc(t.note)+'</div>':'')+'</div><div class="qty">'+qtyTxt(t)+(act(t)==='dressing'?'<span class="sub">minimum</span>':'')+'</div><div class="acts">'+a+'</div></article>'}
 
 function bindTickets(){main().querySelectorAll('[data-a],[data-open]').forEach(b=>b.onclick=()=>{
@@ -226,7 +230,7 @@ async function finishTask(t,qty,partner){const prev={status:t.status,segments:t.
 
 /* ---------------- task detail: note + photos ---------------- */
 function renderTask(id){const t=st.tasks.find(x=>x.id===id);if(!t){main().innerHTML='<div class="band"><div class="empty">Loading…</div></div>';return}
-  const me=st.me.id,can=isAdmin()||(t.date>=addDays(today(),-1)&&t.date<=addDays(today(),1)&&(t.assignee===me||t.worker===me||t.partner===me||open(t)));
+  const me=st.me.id,can=isAdmin()||(t.date>=addDays(today(),-1)&&t.date<=addDays(today(),1)&&(t.assignee===me||t.worker===me||t.partner===me||inTeam(t)||open(t)));
   let h='<div class="band"><p class="mute small" style="margin:0">'+dayLabel(t.date)+'</p><h1>'+tag(t)+esc(t.item)+'</h1><p style="font-size:20px;font-weight:800;margin:0">'+qtyTxt(t)+'</p><div class="row" style="margin:8px 0">'+readyChip(t)+(t.urgent?'<span class="pill urgent">Urgent</span>':'')+'<span class="pill '+t.status+'">'+({todo:'Not started',doing:'In progress',paused:'Paused',done:'Done'})[t.status]+'</span>'+(t.worker?'<span class="pill">'+esc(pName(t.worker))+'</span>':'')+(t.partner?'<span class="pill">with '+esc(pName(t.partner))+' · '+esc(t.partner_status||'')+'</span>':'')+'</div>';
   if(t.note)h+='<div class="card"><h3>From the manager</h3>'+esc(t.note)+'</div>';
   h+='<h2>Your note</h2>'+(can?'<textarea id="opn" data-keep placeholder="E.g. only 6 kg peppers delivered">'+esc(t.op_note||'')+'</textarea><div class="row" style="margin-top:8px"><button class="pri" id="saveN">Save note</button></div>':'<p>'+(esc(t.op_note)||'<span class="mute">No note.</span>')+'</p>');
@@ -330,7 +334,7 @@ function renderBoard(){const d=st.day,ar=st.boardArea||'all',ts=ar==='all'?st.ta
     '<td data-l="Task"><select data-ty="'+t.id+'" aria-label="Type">'+Object.entries(ACT).map(([k,v])=>'<option value="'+k+'"'+(k===act(t)?' selected':'')+'>'+v+'</option>').join('')+'</select> <button class="ghost" data-edit="'+t.id+'" style="font-weight:800;text-align:left">'+esc(t.item)+'</button>'+
       '<div class="meta" style="display:flex;gap:4px;flex-wrap:wrap">'+(t.urgent?'<span class="pill urgent">Urgent</span>':'')+readyChip(t)+(t.recurring_id?'<span class="pill">Repeats</span>':'')+(t.area==='catering'?'<span class="pill">🍽 Catering</span>':'')+helpChip(t)+(t.op_note?'<span class="pill" title="'+esc(t.op_note)+'">📝 note</span>':'')+((t.photos||[]).length?'<button class="ghost" data-open="'+t.id+'">📷 '+t.photos.length+'</button>':'')+(t.partner?'<span class="pill">with '+esc(pName(t.partner))+' ('+esc(t.partner_status)+')</span>':'')+'</div></td>'+
     '<td data-l="Qty" class="n">'+(act(t)==='task'?'':esc(fmtNum(t.qty))+' '+esc(t.unit||''))+'</td>'+
-    '<td data-l="Assigned">'+(t.status==='todo'?'<select data-as="'+t.id+'" aria-label="Assigned to">'+opts(t.assignee)+'</select>':esc(pName(t.worker||t.assignee)))+'</td>'+
+    '<td data-l="Assigned">'+(t.status==='todo'?(teamTxt(t)?'<div class="small"><b>👥 '+esc(teamTxt(t))+'</b></div>':'')+'<select data-as="'+t.id+'" aria-label="Assigned to">'+(teamTxt(t)?'<option value="__team" selected>Team</option>':'')+opts(teamTxt(t)?'__x':t.assignee)+'</select>':esc(pName(t.worker||t.assignee)))+'</td>'+
     '<td data-l="Status"><span class="pill '+t.status+'">'+s+'</span></td><td data-l="Started" class="n">'+hm(t.started_at)+'</td>'+
     '<td data-l="Time" class="n">'+(t.status==='todo'?'':t.status==='done'?fmtNum(t.minutes)+' min':'<span data-clock="'+t.id+'">'+fmtDur(elapsed(t))+'</span>')+'</td><td data-l="min/unit" class="n">'+(r?fmtNum(r):'')+'</td>'+
     '<td data-l=""><div class="btns"><button data-dup="'+t.id+'" title="Duplicate" aria-label="Duplicate">⧉</button>'+(t.status==='done'?'<button data-reopen="'+t.id+'">Reopen</button>':'')+'<button data-del="'+t.id+'" aria-label="Delete task">✕</button></div></td></tr>'}).join('')+'</tbody></table></div>';
@@ -352,7 +356,7 @@ function bindBoard(){const m=main();m.querySelectorAll('[data-area]').forEach(b=
   $('#newT').onclick=()=>taskDialog(null);
   m.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>taskDialog(st.tasks.find(t=>t.id===b.dataset.edit)));
   m.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>go('#/task/'+b.dataset.open));
-  m.querySelectorAll('[data-as]').forEach(s=>s.onchange=()=>upd(s.dataset.as,{assignee:s.value||null}).then(()=>DB.notify({kind:'tasks',mode:'new',task_ids:[s.dataset.as]})));
+  m.querySelectorAll('[data-as]').forEach(s=>s.onchange=()=>{const t=st.tasks.find(x=>x.id===s.dataset.as)||{};if(s.value==='__team')return;const p={assignee:s.value||null};if((t.team||[]).length)p.team=null;return upd(s.dataset.as,p).then(()=>DB.notify({kind:'tasks',mode:'new',task_ids:[s.dataset.as]}))});
   m.querySelectorAll('[data-ty]').forEach(s=>s.onchange=()=>setType(st.tasks.find(t=>t.id===s.dataset.ty),s.value));
   m.querySelectorAll('[data-dup]').forEach(b=>b.onclick=async()=>{const t=st.tasks.find(x=>x.id===b.dataset.dup);const max=Math.max(0,...st.tasks.map(x=>x.sort||0));
     try{const nw=await DB.insertTasks([{date:t.date,sort:max+1,item:t.item,qty:t.qty,unit:t.unit,action:t.action,assignee:t.assignee,note:t.note,urgent:t.urgent,ready_by:t.ready_by}]);toast('Duplicated: '+t.item);DB.notify({kind:'tasks',mode:'new',task_ids:nw.map(x=>x.id)});refresh()}catch(e){err(e)}});
@@ -650,4 +654,6 @@ function catering(r,tries){if(!(C.FEATURES&&C.FEATURES.catering)){main().innerHT
   try{return window.PrepCatering.render(r)}catch(e){console.error(e);main().innerHTML='<div class="band"><div class="empty">Catering could not open: '+esc(e.message)+'</div></div>'}}
 window.PrepApp={state:st,parseLine};
 window.PrepCore={st,DB,C,U,esc,fmtNum,hm,dayLabel,addDays,today,go,render,refresh,toast,err,banner,isAdmin,activePeople,pName,main,$,compress,act,ACT};
+document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('[data-rcp]');if(!b)return;e.preventDefault();e.stopPropagation();const t=st.tasks.find(x=>x.id===b.dataset.rcp);if(t&&window.PrepCatering)window.PrepCatering.openFor(t)},true);
 })();
+
