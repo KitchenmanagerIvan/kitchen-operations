@@ -331,12 +331,16 @@ function adminDone(t){const dlg=$('#dlg'),isT=act(t)==='task',isD=act(t)==='dres
     await upd(t.id,{status:'done',segments:seg,finished_at:new Date(now).toISOString(),started_at:t.started_at||(seg.length?new Date(seg[0].s).toISOString():null),minutes:seg.length?Math.round(ms/600)/100:null,done_qty:q,worker:$('#ad_w').value||st.me.id});
     toast('Done: '+t.item,()=>upd(t.id,prev))};
   dlg.returnValue='';dlg.showModal()}
-function renderBoard(){const d=st.day,ar=st.boardArea||'all',ts=ar==='all'?st.tasks:st.tasks.filter(t=>(t.area||'prep')===ar);
+function renderBoard(){const d=st.day,ar=st.boardArea||'all',ts=ar==='all'?st.tasks:ar==='cooking'?[]:st.tasks.filter(t=>(t.area||'prep')===ar);
   const n=ts.length,done=ts.filter(t=>t.status==='done').length,doing=ts.filter(t=>t.status==='doing'||t.status==='paused').length,late=ts.filter(t=>['late','donelate'].includes(timing(t))).length;
   const mins=ts.reduce((a,t)=>a+elapsed(t),0)/60000;
   let h='<div class="band"><div class="dayer"><button data-aday="'+addDays(d,-1)+'" aria-label="Previous day">‹</button><b>'+(d===today()?'Today · ':'')+dayLabel(d)+'</b><button data-aday="'+addDays(d,1)+'" aria-label="Next day">›</button></div>';
   h+=carryCard(d)+'<div id="cookAlert"></div>'+missingCard();
-  if(C.FEATURES&&C.FEATURES.catering)h+='<div class="row" style="margin:6px 0">'+[['all','All'],['prep','Prep'],['catering','🍽 Catering']].map(([k,l])=>'<button data-area="'+k+'"'+(ar===k?' class="pri"':'')+'>'+l+'</button>').join('')+'</div>';
+  if(C.FEATURES&&C.FEATURES.catering)h+='<div class="row" style="margin:6px 0">'+[['all','All'],['prep','Prep'],['catering','🍽 Catering'],['cooking','🔥 Cooking']].map(([k,l])=>'<button data-area="'+k+'"'+(ar===k?' class="pri"':'')+'>'+l+'</button>').join('')+'</div>';
+  // cooking: the night that belongs to this day (today → tonight's / this morning's night)
+  const cookDate=d===today()&&window.PrepCooking?window.PrepCooking.planDate():addDays(d,1);
+  if(ar==='cooking'){h+='<div id="cookBoard" data-date="'+cookDate+'"><p class="mute">Loading cooking…</p></div></div>';main().innerHTML=h;const m=main();m.querySelectorAll('[data-area]').forEach(b=>b.onclick=()=>{st.boardArea=b.dataset.area;render()});m.querySelectorAll('[data-aday]').forEach(b=>b.onclick=()=>go('#/admin/day/'+b.dataset.aday));if(typeof bindHelp==='function')bindHelp();if(window.PrepCooking)window.PrepCooking.summaryInto($('#cookBoard'),cookDate,false);return}
+  if(ar==='all')h+='<div id="cookBoard" data-date="'+cookDate+'"></div>';
   h+='<div class="row between"><h1>Prep board</h1><input type="date" id="dpick" value="'+d+'" aria-label="Pick a day"></div>';
   h+='<div class="kpis">'+[['Tasks',n],['Done',done],['In progress',doing],['Late',late],['Complete',n?Math.round(done/n*100)+'%':'–'],['Minutes logged',Math.round(mins)]].map(k=>'<div class="kpi"><span class="small mute">'+k[0]+'</span><b>'+k[1]+'</b></div>').join('')+'</div>';
   h+='<div class="bar" aria-label="Progress">'+(n?'<span style="width:'+done/n*100+'%;background:var(--green)"></span><span style="width:'+doing/n*100+'%;background:var(--amber)"></span>':'')+'</div><p class="small mute" style="margin:6px 0 0"><span style="color:var(--green)">■</span> done &nbsp;<span style="color:var(--amber)">■</span> in progress &nbsp;■ not started</p>';
@@ -366,7 +370,7 @@ function renderBoard(){const d=st.day,ar=st.boardArea||'all',ts=ar==='all'?st.ta
   if(!ts.length)h+='<div class="empty">No tasks for '+dayLabel(d)+' yet. Paste the prep below.</div>';
   h+='<h2>Paste the prep</h2><p class="small mute" style="margin-top:0">One task per line: <b>quantity · ingredient · person</b>. Paste from Excel (columns in that order, a unit column is fine), use <b>|</b> between fields, or type it: <i>8 kg Red pepper brunoise Ana</i>. From Excel (columns: quantity · ingredient · person · instructions) just copy and paste – the instructions show on the task (<i>Steam 35min</i> = Cook, <i>Cut</i> = Cut). Add <b>cook</b> for cooking tasks (<i>10 kg Red bell pepper cook Ana</i>). Unit <b>trays</b> = Trays (<i>6 trays Lasagna Ben</i>). Start with <b>Assemble</b> = Assemble (<i>40 Assemble panini Max</i>). The word <b>vacuum</b> (or vacum) = Vacuum (<i>6 kg Chicken vacuum Ana</i>). Start with <b>Clean</b> = Clean (<i>Clean slicer Ben</i>). No unit or <b>pcs</b> = pieces. <b>cups</b>, the word <b>dressing</b> or a known dressing name = dressing in cups (minimum to fill). Add <b>!</b> for urgent and <b>@10:30</b> for ready-by. Person is optional: full name, first name, last name or initials.</p>'+
     '<textarea id="paste" data-keep placeholder="8 kg | Red pepper brunoise | Ana\n5 kg Red onion julienne Ben\n10 kg Red bell pepper cook Chen @10:30 !\n140 Peanut dressing Dara"></textarea><div class="row" style="margin-top:10px"><button class="pri" id="addBtn">Add to '+dayLabel(d)+'</button><span id="addMsg" class="small mute">'+esc(st.addMsg||'')+'</span></div></div>';
-  main().innerHTML=h;bindBoard()}
+  main().innerHTML=h;bindBoard();if(ar==='all'&&window.PrepCooking&&$('#cookBoard'))window.PrepCooking.summaryInto($('#cookBoard'),cookDate,true)}
 
 function dressBlock(){const ds=st.tasks.filter(t=>act(t)==='dressing');if(!ds.length)return'';
   const made=ds.filter(t=>t.status==='done').reduce((a,t)=>a+(+t.done_qty||0),0),min=ds.reduce((a,t)=>a+(+t.qty||0),0);

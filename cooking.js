@@ -252,6 +252,28 @@ async function alertInto(el){if(!el||!isAdmin())return;const date=planDate();let
   el.innerHTML='<div class="card alert"><h3>🔥 Cooking – night to '+esc(dayLabel(date))+'</h3>'+(late.length?'<div><b>'+late.length+' not brought / done in time:</b> '+late.map(l=>esc(l.item)).join(', ')+'</div>':'')+(openMix.length?'<div style="margin-top:4px"><b>Not finished by '+MIX_END+':</b> '+openMix.map(m=>esc(m.letter+' – '+m.name)).join(', ')+'</div>':'')+(lowMix.length?'<div style="margin-top:4px"><b>Under 75 °C:</b> '+lowMix.map(m=>esc(m.letter+' – '+m.name)).join(', ')+'</div>':'')+
     '<div style="margin-top:8px"><a class="pill late" href="#/admin/cooking/'+date+'" style="text-decoration:none;padding:8px 14px">Open cooking ›</a></div></div>'}
 
-window.PrepCooking={render,alertInto,parsePlan,parseMixes,planDate,flush};
+/* ---------- manager: what is happening in Cooking (on the Prep board) ---------- */
+async function summaryInto(el,date,compact){if(!el)return;let d=null;
+  try{d=await DB.cookDay(date)}catch(e){el.innerHTML=compact?'':'<div class="empty">Could not load cooking: '+esc(e.message)+'</div>';return}
+  if(!el.isConnected)return;const now=Date.now(),L=d.lines,M=d.mixes;
+  if(!L.length&&!M.length){el.innerHTML=compact?'':'<div class="empty">No cooking plan for the night to '+esc(dayLabel(date))+'. <a href="#/admin/cooking/'+date+'">Add it ›</a></div>';return}
+  const dl=L.filter(l=>l.status==='done').length,late=missing(d,date,now),dm=M.filter(m=>m.status==='done').length;
+  const lastAt=[...L.map(l=>l.done_at),...d.temps.map(t=>t.at),...M.map(m=>m.done_at)].filter(Boolean).sort().pop();
+  const low=M.filter(m=>m.status!=='done'&&lastTemps(d.temps,m.id).some(t=>t.temp<75));
+  const bar=(a,n,c)=>'<span class="bar" style="display:block;height:10px;margin:6px 0"><span style="width:'+(n?a/n*100:0)+'%;background:'+c+'"></span></span>';
+  let h='<details '+(compact?'':'open ')+'style="margin-top:14px;border:1px solid var(--line,#ddd);border-radius:14px;background:var(--card,#fff)"><summary style="cursor:pointer;padding:12px 14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;list-style:none">'+
+    '<b style="font-size:19px">🔥 Cooking · night to '+esc(dayLabel(date))+'</b><span class="pill'+(dl===L.length&&L.length?' done':'')+'">Night plan '+dl+'/'+L.length+'</span><span class="pill'+(dm===M.length&&M.length?' done':'')+'">Mixes '+dm+'/'+M.length+'</span>'+
+    (late.length?'<span class="pill late">⚠️ '+late.length+' late</span>':'')+(low.length?'<span class="pill late">🌡 '+low.length+' under 75 °C</span>':'')+'<span class="small mute">'+(lastAt?'last activity '+hm(lastAt):'nothing ticked yet')+'</span></summary><div style="padding:0 14px 14px">';
+  // night plan per slot
+  const slots=[];for(const l of L){let g=slots.find(x=>x.slot===l.slot);if(!g){g={slot:l.slot,end:l.slot_end,ls:[]};slots.push(g)}g.ls.push(l)}
+  h+='<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px">'+slots.map(g=>{const n=g.ls.length,a=g.ls.filter(l=>l.status==='done').length,e=endMs(date,g.end),over=e&&now>e&&a<n;
+    return '<div class="card" style="margin:0;padding:10px"><div class="row between"><b>🕒 '+esc(g.slot||'No time')+'</b><b style="color:'+(over?'#DC2626':a===n?'#15A34A':'inherit')+'">'+a+'/'+n+'</b></div>'+bar(a,n,over?'#DC2626':'#15A34A')+
+      (a<n?'<div class="small">'+(over?'<b style="color:#DC2626">Missing:</b> ':'To do: ')+g.ls.filter(l=>l.status!=='done').slice(0,6).map(l=>esc(l.item)).join(', ')+(n-a>6?' +'+(n-a-6):'')+'</div>':'<div class="small" style="color:#15A34A">✓ all done</div>')+'</div>'}).join('')+'</div>';
+  // mixes
+  if(M.length)h+='<div style="margin-top:10px;display:flex;flex-wrap:wrap;gap:6px">'+[...M].sort((a,b)=>String(a.letter).localeCompare(String(b.letter),undefined,{numeric:true})).map(m=>{const tr=lastTemps(d.temps,m.id),bad=tr.some(t=>t.temp<75);
+    return '<div style="display:flex;align-items:center;gap:6px;border:2px solid '+(m.status==='done'?'#15A34A':bad?'#DC2626':'var(--line,#ddd)')+';border-radius:10px;padding:4px 8px 4px 4px"><span style="'+letterStyle(m.letter)+';font-weight:900;border-radius:7px;padding:2px 8px">'+esc(m.letter)+'</span><span class="small">'+(m.status==='done'?'✓ '+hm(m.done_at):tr.length?tr.map(t=>'<b style="color:'+tcol(t.temp).bg+'">'+fmtNum(t.temp)+'°</b>').join(' '):'<span class="mute">not started</span>')+'</span></div>'}).join('')+'</div>';
+  h+='<div style="margin-top:10px"><a class="pill" href="#/admin/cooking/'+date+'" style="text-decoration:none;padding:8px 14px">Open Cooking – details and hour by hour ›</a></div></div></details>';
+  el.innerHTML=h}
+window.PrepCooking={render,alertInto,summaryInto,parsePlan,parseMixes,planDate,flush};
 flush();
 })();
