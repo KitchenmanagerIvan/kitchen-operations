@@ -58,7 +58,7 @@ async function renderList(admin){admin=admin&&isAdmin();main().innerHTML='<div c
         (e.note?'<div class="mute small" style="margin-top:4px">'+esc(e.note)+'</div>':'')+
         '<ul style="margin:8px 0 0;padding-left:18px">'+items.map(i=>'<li><b>'+esc(R(i.recipe_id).name)+'</b> × '+fmtNum(i.portions)+' <button class="sm ghost" style="min-height:30px;padding:0 6px" data-pr="'+i.recipe_id+'/'+i.portions+'/'+e.id+'">🖨</button></li>').join('')+'</ul></div>'+
         '<div class="qty">'+fmtNum(items.reduce((a,i)=>a+i.portions,0))+'<span class="sub">portions</span></div>'+
-        '<div class="acts"><button class="sm pri" data-pe="'+e.id+'">🖨 All sheets</button>'+(admin?'<button class="sm" data-mk="'+e.id+'">📋 Prep tasks</button><button class="sm" data-ee="'+e.id+'">Edit</button><button class="sm" data-de="'+e.id+'" aria-label="Delete catering">✕</button>':'')+'</div></article>'}).join('')+'</div>'}
+        '<div class="acts"><button class="sm pri" data-pe="'+e.id+'">🖨 All sheets</button>'+(admin?'<button class="sm" data-mk="'+e.id+'">📋 Prep tasks</button><button class="sm" data-as="'+e.id+'">👥 Assign</button><button class="sm" data-ee="'+e.id+'">Edit</button><button class="sm" data-de="'+e.id+'" aria-label="Delete catering">✕</button>':'')+'</div></article>'}).join('')+'</div>'}
   h+='<div class="row between" style="margin-top:30px"><h2 style="margin:0">Recipes</h2>'+(admin?'<button id="rc_new">+ New recipe</button>':'')+'</div>';
   h+=rs.length?'<div class="ppl" style="margin-top:10px">'+rs.map(x=>'<div class="pp"><div data-ph="'+esc(x.photo||'')+'" style="aspect-ratio:4/3;border-radius:10px;background:#FEACCF center/cover no-repeat;margin-bottom:8px"></div><b>'+esc(x.name)+'</b><div class="small mute">'+(x.ingredients||[]).length+' ingredients</div><div class="row" style="margin-top:8px"><button data-pv="'+x.id+'">🖨 Sheet</button>'+(admin?'<button data-ed="'+x.id+'">Edit</button>':'')+'</div></div>').join('')+'</div>':'<div class="empty">No recipes yet.</div>';
   main().innerHTML=h+'</div>';
@@ -72,7 +72,22 @@ async function renderList(admin){admin=admin&&isAdmin();main().innerHTML='<div c
   main().querySelectorAll('[data-ed]').forEach(b=>b.onclick=()=>go('#/admin/recipe/'+b.dataset.ed));
   main().querySelectorAll('[data-ee]').forEach(b=>b.onclick=()=>go('#/admin/cevent/'+b.dataset.ee));
   main().querySelectorAll('[data-de]').forEach(b=>b.onclick=async()=>{if(!b.dataset.sure){b.dataset.sure=1;b.textContent='Sure?';setTimeout(()=>{b.textContent='✕';delete b.dataset.sure},3000);return}try{await DB.deleteEvent(b.dataset.de);renderList(true)}catch(e){err(e)}});
-  main().querySelectorAll('[data-mk]').forEach(b=>b.onclick=()=>makeTasks(es.find(e=>e.id===b.dataset.mk),R))}
+  main().querySelectorAll('[data-mk]').forEach(b=>b.onclick=()=>makeTasks(es.find(e=>e.id===b.dataset.mk),R));
+  main().querySelectorAll('[data-as]').forEach(b=>b.onclick=()=>assignTasks(es.find(e=>e.id===b.dataset.as)))}
+
+/* ---------- give the catering tasks to one or several people ---------- */
+async function assignTasks(e){const dlg=$('#dlg');let ts=[];
+  try{ts=(await DB.tasks(e.date)).filter(t=>t.area==='catering'&&String(t.note||'').startsWith('Catering: '+e.company))}catch(x){return err(x)}
+  if(!ts.length){toast('No prep tasks for this catering yet – tap 📋 Prep tasks first.');return}
+  const ppl=activePeople(),opt=sel=>'<option value="">Not assigned</option>'+ppl.map(p=>'<option value="'+p.id+'"'+(p.id===sel?' selected':'')+'>'+esc(p.name)+'</option>').join('');
+  dlg.innerHTML='<form class="in" method="dialog" style="max-height:85vh;overflow:auto"><h2>Assign · '+esc(e.company)+'</h2><p class="mute small" style="margin-top:0">'+ts.length+' tasks · ready by '+esc(when(e))+'. Each person sees them in their <b>Catering</b> tab.</p>'+
+   '<div class="row"><select id="as_all" style="flex:1">'+opt('')+'</select><button type="button" id="as_apply">Give all to this person</button></div>'+
+   '<table style="margin-top:10px"><tbody>'+ts.map(t=>'<tr><td>'+esc(t.item.replace(' ('+e.company+')',''))+'<br><span class="small mute">'+(t.action==='task'?'':fmtNum(t.qty)+' '+esc(t.unit||''))+(t.status!=='todo'?' · '+esc(t.status):'')+'</span></td><td><select data-at="'+t.id+'"'+(t.status!=='todo'?' disabled title="Already started"':'')+'>'+opt(t.assignee||t.worker||'')+'</select></td></tr>').join('')+'</tbody></table>'+
+   '<div class="row" style="margin-top:14px;position:sticky;bottom:0;background:var(--bg);padding:8px 0"><button class="pri" value="ok">Save</button><button value="cancel" formnovalidate>Cancel</button></div></form>';
+  dlg.querySelector('#as_apply').onclick=()=>{const v=$('#as_all').value;dlg.querySelectorAll('[data-at]:not([disabled])').forEach(s=>s.value=v)};
+  dlg.onclose=async()=>{if(dlg.returnValue!=='ok')return;const ch=[];dlg.querySelectorAll('[data-at]:not([disabled])').forEach(s=>{const t=ts.find(x=>x.id===s.dataset.at);if((t.assignee||'')!==s.value)ch.push([t.id,s.value||null])});
+    if(!ch.length)return;try{for(const [id,who] of ch)await DB.updateTask(id,{assignee:who});DB.notify({kind:'tasks',mode:'new',task_ids:ch.filter(c=>c[1]).map(c=>c[0])});toast(ch.length+' task'+(ch.length>1?'s':'')+' assigned.')}catch(x){err(x)}};
+  dlg.returnValue='';dlg.showModal()}
 
 /* ---------- catering (company) editor ---------- */
 let ev=null,back=null;
@@ -159,8 +174,35 @@ async function printSheets(list,e){main().innerHTML='<div class="band"><p class=
   const rs=await recipes(true).catch(()=>[]);const pages=[];
   for(const it of list){const x=rs.find(r=>r.id===it.rid);if(!x)continue;const src=await fileUrl(x.photo);pages.push(sheet(x,it.portions,e,src))}
   if(!pages.length){main().innerHTML='<div class="band"><div class="empty">Recipe not found.</div></div>';return}
-  main().innerHTML='<div class="band noprint row" style="padding-bottom:0"><button onclick="history.back()">‹ Back</button><button class="pri" id="pp_p">🖨 Print / Save PDF</button><span class="small mute">'+pages.length+' page'+(pages.length>1?'s':'')+' · A4</span></div>'+pages.join('');
-  $('#pp_p').onclick=()=>window.print()}
+  main().innerHTML='<div class="band noprint row" style="padding-bottom:0"><button onclick="history.back()">‹ Back</button><button class="pri" id="pp_pdf">📄 Open PDF</button><button id="pp_p">🖨 Print</button><span class="small mute" id="pp_m">'+pages.length+' page'+(pages.length>1?'s':'')+' · A4</span></div>'+pages.join('');
+  const title=((e?e.company+' ':'')+(list.length===1?(rs.find(r=>r.id===list[0].rid)||{}).name||'':'catering')).replace(/[^\w\s-]+/g,'').trim().replace(/\s+/g,'-')||'recipe';
+  $('#pp_p').onclick=()=>window.print();
+  let ready=null;
+  $('#pp_pdf').onclick=async()=>{const b=$('#pp_pdf');
+    if(ready){deliverPdf(ready,title+'.pdf');return}   // second tap: open / share straight away (phones need a fresh tap)
+    b.disabled=true;$('#pp_m').textContent='Making PDF…';
+    try{ready=await makePdf([...main().querySelectorAll('.sheet')]);b.textContent='📤 Open / share PDF';$('#pp_m').textContent='PDF ready – tap the button again.'}
+    catch(x){console.error(x);$('#pp_m').textContent='Could not make the PDF: '+x.message}b.disabled=false}}
+
+/* ---------- PDF made in the phone (works where printing doesn't) ---------- */
+const libs={};
+function lib(url,name){return libs[name]||(libs[name]=new Promise((ok,bad)=>{if(window[name])return ok(window[name]);const s=document.createElement('script');s.src=url;s.onload=()=>ok(window[name]);s.onerror=()=>{delete libs[name];bad(new Error('PDF tool could not load – check the internet'))};document.head.appendChild(s)}))}
+async function makePdf(sheets){
+  const h2c=await lib('https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js','html2canvas');
+  await lib('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js','jspdf');
+  const {jsPDF}=window.jspdf;const pdf=new jsPDF({unit:'mm',format:'a4',orientation:'portrait'});
+  const box=document.createElement('div');box.style.cssText='position:fixed;left:-10000px;top:0;width:794px;background:#fff';document.body.appendChild(box);
+  try{for(const [k,sh] of sheets.entries()){const c=sh.cloneNode(true);c.classList.add('pdfmode');box.innerHTML='';box.appendChild(c);
+      await new Promise(r=>setTimeout(r,60));
+      const cv=await h2c(c,{scale:2,useCORS:true,backgroundColor:'#ffffff',windowWidth:794});
+      const img=cv.toDataURL('image/jpeg',0.92);let w=210,h=cv.height*w/cv.width;if(h>297){h=297;w=cv.width*h/cv.height}
+      if(k)pdf.addPage();pdf.addImage(img,'JPEG',(210-w)/2,0,w,h)}}
+  finally{box.remove()}
+  return pdf.output('blob')}
+async function deliverPdf(blob,name){const file=new File([blob],name,{type:'application/pdf'});
+  if(navigator.canShare&&navigator.canShare({files:[file]})){try{await navigator.share({files:[file],title:name});return}catch(e){if(e&&e.name==='AbortError')return}}
+  const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.target='_blank';a.rel='noopener';
+  if(!/iPhone|iPad|iPod/.test(navigator.userAgent))a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000)}
 function sheet(x,portions,e,src){const ing=x.ingredients||[],waste=ing.some(i=>num(i.gross)>num(i.net)),steps=String(x.instructions||'').split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
   return '<article class="sheet"><header class="sh-top"><span>'+(e?esc(e.company):'Bella&amp;Bona Munich · Catering')+'</span><span>'+(e?'Ready by '+esc(when(e)):'Printed '+dayLabel(today()))+'</span></header>'+
   '<div class="sh-main"><div class="sh-left"><div class="sh-photo"'+(src?' style="background-image:url(&quot;'+esc(src)+'&quot;)"':'')+'>'+(src?'':'<span>No photo yet</span>')+'</div>'+
@@ -187,10 +229,11 @@ const css=document.createElement('style');css.textContent=`
 .sh-ing{width:100%;border-collapse:collapse;font-size:14px}.sh-ing th{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--pkr);border-bottom:2px solid var(--pk);text-align:left;padding:4px 6px}
 .sh-ing td{border-bottom:1px solid #f1d6dc;padding:6px;vertical-align:top}.sh-ing .n{text-align:right;white-space:nowrap}
 .sh-steps{padding-left:20px;margin:0;font-size:14px;line-height:1.45}
+.sheet.pdfmode{width:794px;max-width:none;margin:0;box-shadow:none;border-radius:0;padding:45px}.pdfmode .sh-main{grid-template-columns:234px minmax(0,1fr)!important}.pdfmode .sh-photo{max-width:none!important}
 .sh-foot{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:10mm;padding-top:5mm;border-top:2px solid var(--pk);font-size:13px;font-weight:600}
 @media(max-width:700px){.sheet{padding:16px;margin:8px}.sh-main{grid-template-columns:1fr}.sh-photo{max-width:260px}}
 @media print{@page{size:A4;margin:10mm}body{background:#fff}#toast,#note,#main>.band.noprint{display:none!important}.sheet{box-shadow:none;margin:0;max-width:none;padding:0;border-radius:0;page-break-after:always;break-after:page}.sheet:last-child{page-break-after:auto;break-after:auto}.sh-main{grid-template-columns:62mm minmax(0,1fr)}.sh-photo,.sh-big,.sh-tags span{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
 `;document.head.appendChild(css);
 
-window.PrepCatering={render,parseIngredients};
+window.PrepCatering={render,parseIngredients,makePdf};
 })();

@@ -72,7 +72,7 @@ function shell(){const r=route();const adm=isAdmin();
   $('#backBtn').onclick=()=>{if(st.navs>0){st.navs--;history.back()}else go('#/')};
   if($('#homeBtn'))$('#homeBtn').onclick=()=>go('#/');
   if($('#admBtn'))$('#admBtn').onclick=()=>go('#/admin');if($('#repBtn'))$('#repBtn').onclick=()=>go('#/report');
-  if($('#outBtn'))$('#outBtn').onclick=async()=>{if(st.push==='on'){try{const reg=await navigator.serviceWorker.getRegistration();const sub=reg&&await reg.pushManager.getSubscription();if(sub){await DB.removePush(sub.endpoint);await sub.unsubscribe()}}catch(e){}}st.push=null;await DB.signOut();st.me=null;if(st.unsub)st.unsub();st.unsub=null;st.loadedDay=null;st.dressLoaded=false;go('#/')};
+  if($('#outBtn'))$('#outBtn').onclick=async()=>{if(st.push==='on'){try{const reg=await navigator.serviceWorker.getRegistration();const sub=reg&&await reg.pushManager.getSubscription();if(sub){await DB.removePush(sub.endpoint);await sub.unsubscribe()}}catch(e){}}st.push=null;st.homeArea=null;await DB.signOut();st.me=null;if(st.unsub)st.unsub();st.unsub=null;st.loadedDay=null;st.dressLoaded=false;go('#/')};
   const sub=$('#subnav');
   if(adm&&r.name==='admin'){const items=[['','Today'],['dressings','Dressings'],['report','Report'],...(C.FEATURES&&C.FEATURES.catering?[['catering','Catering']]:[]),['week','Week'],...(C.FEATURES&&C.FEATURES.repeating?[['repeat','Repeating']]:[]),['messages','Messages'],['people','People'],['stats','Times'],['qr','QR']];
     const cur=r.a==='day'?'':(r.a==='recipe'||r.a==='cevent')?'catering':r.a;sub.innerHTML=items.map(([k,l])=>'<a href="#/admin'+(k?'/'+k:'')+'"'+(cur===k?' aria-current="page"':'')+'>'+l+'</a>').join('');sub.hidden=false}
@@ -130,15 +130,17 @@ function dayer(d,base){const t=today();return '<div class="dayer"><button data-d
 function bindDayer(base){main().querySelectorAll('[data-day]').forEach(b=>b.onclick=()=>{const d=b.dataset.day;go(d===today()&&base==='#/day/'?'#/':base+d)})}
 
 function renderHome(){const d=st.day,ro=d!==today()&&d!==addDays(today(),1),me=st.me.id;
-  const list=st.tasks.filter(t=>mine(t)||(open(t)&&t.status==='todo')||(t.worker===me)||(t.helper===me&&t.help_status==='sent'));
+  const all=st.tasks.filter(t=>mine(t)||(open(t)&&t.status==='todo')||(t.worker===me)||(t.helper===me&&t.help_status==='sent'));
+  const AREAS=[['prep','Prep']].concat(C.FEATURES&&C.FEATURES.catering?[['catering','🍽 Catering']]:[]);
+  const areaOf=t=>t.area||'prep',pend=a=>all.filter(t=>areaOf(t)===a&&t.status!=='done').length;
+  if(!st.homeArea||!AREAS.some(x=>x[0]===st.homeArea))st.homeArea=(!pend('prep')&&AREAS.some(([a])=>a!=='prep'&&pend(a)))?AREAS.find(([a])=>a!=='prep'&&pend(a))[0]:'prep';
+  const area=st.homeArea,list=all.filter(t=>areaOf(t)===area);
   const byTime=(a,b)=>(a.ready_by?readyMs(a.date,a.ready_by):9e15)-(b.ready_by?readyMs(b.date,b.ready_by):9e15)||(a.sort||0)-(b.sort||0);
   const own=list.filter(t=>!open(t));
   const free=list.filter(t=>open(t)&&t.status==='todo').sort((a,b)=>(b.urgent-a.urgent)||byTime(a,b));
-  const isCat=t=>t.area==='catering';
-  const cater=own.filter(t=>isCat(t)&&t.status!=='done').sort((a,b)=>(b.urgent-a.urgent)||byTime(a,b));
-  const urgent=own.filter(t=>!isCat(t)&&t.urgent&&t.status!=='done').sort(byTime);
-  const running=own.filter(t=>!isCat(t)&&!t.urgent&&(t.status==='doing'||t.status==='paused')).sort(byTime);
-  const todo=own.filter(t=>!isCat(t)&&!t.urgent&&t.status==='todo').sort(byTime);
+  const urgent=own.filter(t=>t.urgent&&t.status!=='done').sort(byTime);
+  const running=own.filter(t=>!t.urgent&&(t.status==='doing'||t.status==='paused')).sort(byTime);
+  const todo=own.filter(t=>!t.urgent&&t.status==='todo').sort(byTime);
   const done=list.filter(t=>t.status==='done').sort((a,b)=>(b.finished_at||'').localeCompare(a.finished_at||''));
   const left=own.filter(t=>t.status!=='done').length;
   const msgs=st.msgs.filter(m=>!m.show_until||m.show_until>=today());
@@ -146,6 +148,7 @@ function renderHome(){const d=st.day,ro=d!==today()&&d!==addDays(today(),1),me=s
   const asks=st.tasks.filter(t=>t.partner===me&&t.partner_status==='pending');
   const warn=ro?[]:list.filter(t=>t.status!=='done'&&['late','soon'].includes(timing(t)));
   let h='<div class="band">'+dayer(d)+'<h1>Hi '+esc((st.me.name||'').split(' ')[0])+'</h1><p class="mute" style="margin:0">'+(left?left+' of your tasks to go':'None of your tasks left')+(free.length?' · '+free.length+' not assigned':'')+'</p>';
+  if(AREAS.length>1)h+='<div class="row" style="margin:12px 0 4px;gap:6px">'+AREAS.map(([a,l])=>{const n=pend(a);return '<button data-harea="'+a+'"'+(a===area?' class="pri"':'')+' style="flex:1;min-height:52px;font-size:17px">'+l+(n?' <span class="badge" style="'+(a===area?'':'background:var(--red);color:#fff')+'">'+n+'</span>':'')+'</button>'}).join('')+'</div>';
   h+=msgs.map(m=>'<div class="card msg"><h3>📣 Team message</h3>'+esc(m.body).replace(/\n/g,'<br>')+'</div>').join('');
   if(hand)h+='<div class="card hand"><h3>Handover from '+esc(pName(hand.author)||'last shift')+' · '+hm(hand.created_at)+'</h3>'+esc(hand.body).replace(/\n/g,'<br>')+'</div>';
   if(!ro)h+=pushCard(isAdmin());
@@ -157,11 +160,12 @@ function renderHome(){const d=st.day,ro=d!==today()&&d!==addDays(today(),1),me=s
   if(!list.length)h+='<div class="empty">Nothing for you on this day yet.</div>';
   if(d===today()&&own.length&&!left&&free.length)h+='<div class="card hand"><h3>Your tasks are done 👏</h3>Take one of the <b>not assigned</b> tasks below.</div>';
   if(d===today()&&!left&&!free.length&&list.length)h+='<div class="card hand"><h3>All done for today? 👏</h3>Check tomorrow’s prep and work ahead.<div style="margin-top:8px"><button class="pri" data-day="'+addDays(d,1)+'">See tomorrow’s prep ›</button></div></div>';
-  h+=sec('Urgent',urgent,'red')+sec('In progress',running)+sec(own.length?'Your tasks':'To do',todo)+sec('🍽 Catering',cater);
+  h+=sec('Urgent',urgent,'red')+sec('In progress',running)+sec(own.length?'Your tasks':'To do',todo)+'';
   if(free.length)h+='<div class="sec" style="margin-top:30px">Not assigned – for anyone</div><p class="mute small" style="margin:0 0 4px">Nobody has these yet. When your own tasks are done, tap <b>Take it</b> and it becomes yours.</p><div class="rail">'+free.map(t=>ticket(t,ro)).join('')+'</div>';
   h+=sec('Done',done);
   if(!ro)h+='<div style="margin-top:28px" class="row"><button id="handBtn">✍️ Write handover note</button><button id="cntBtn">🥗 Count dressing stock</button>'+(C.FEATURES&&C.FEATURES.catering?'<button id="catBtn">🍽 Catering</button>':'')+'</div>';
   main().innerHTML=h+'</div>';bindDayer('#/day/');bindTickets();bindHelp();
+  main().querySelectorAll('[data-harea]').forEach(b=>b.onclick=()=>{st.homeArea=b.dataset.harea;render()});
   if($('#handBtn'))$('#handBtn').onclick=()=>go('#/handover');if($('#cntBtn'))$('#cntBtn').onclick=()=>go('#/count');if($('#catBtn'))$('#catBtn').onclick=()=>go('#/catering');
   bindPush();
   main().querySelectorAll('[data-pa]').forEach(b=>b.onclick=()=>upd(b.dataset.id,{partner_status:b.dataset.pa}).then(()=>toast(b.dataset.pa==='accepted'?'Confirmed – thanks!':'Noted – it counts for them only.')))}
