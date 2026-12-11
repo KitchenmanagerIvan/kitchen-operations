@@ -8,8 +8,8 @@
   "background_color": "#024930",
   "theme_color": "#024930",
   "icons": [
-    {"src": "https://kitchenmanagerivan.github.io/kitchen-operations/apple-touch-icon.png", "sizes": "180x180", "type": "image/png", "purpose": "any"},
-    {"src": "https://kitchenmanagerivan.github.io/kitchen-operations/app-icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
-    {"src": "https://kitchenmanagerivan.github.io/kitchen-operations/app-icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"}
+    {"src": "https://kitchenmanagerivan.github.io/kitchen-operations/bb-ops-icon-180.png", "sizes": "180x180", "type": "image/png", "purpose": "any"},
+    {"src": "https://kitchenmanagerivan.github.io/kitchen-operations/bb-ops-icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "https://kitchenmanagerivan.github.io/kitchen-operations/bb-ops-icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"}
   ]
 }
