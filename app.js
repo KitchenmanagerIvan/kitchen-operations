@@ -479,14 +479,16 @@ function taskDialog(t,rec){const dlg=$('#dlg');const isNew=!t;t=t||{item:'',qty:
 // one name per dressing: "Peanut dressing" = "Peanut"; plus the manager's merges (same rule as dressing_key() in Supabase)
 const dBase=n=>{const s=String(n||'').toLowerCase().replace(/\s+/g,' ').trim();return s.replace(/\bdressings?\b/g,' ').replace(/\s+/g,' ').trim()||s};
 const dKey=n=>{const b=dBase(n);return (st.dAlias||{})[b]||b};
-function stockCalc(moves,name,upto){let v=0;for(const m of moves){if(m.name!==name||m.date>upto)continue;if(m.kind==='count')v=+m.qty;else if(m.kind==='produced')v+=+m.qty;else v-=+m.qty}return v}
+// a count is the truth: consumption of that day or earlier is already inside it
+const lastCountOf=(moves,name,upto)=>{let d='';for(const m of moves)if(m.name===name&&m.kind==='count'&&m.date<=upto&&m.date>d)d=m.date;return d};
+function stockCalc(moves,name,upto){const lc=lastCountOf(moves,name,upto);let v=0;for(const m of moves){if(m.name!==name||m.date>upto)continue;if(m.kind==='count')v=+m.qty;else if(m.kind==='produced')v+=+m.qty;else if(!(lc&&m.date<=lc))v-=+m.qty}return v}
 function parseNeeds(txt){const out=[];for(let l of txt.split(/\r?\n/)){l=l.trim();if(!l)continue;let q=null,n='';
   let m=l.match(/^([\d.,]+)\s*(?:cups?|pcs|x)?\s+(.+)$/i);if(m){q=parseFloat(m[1].replace(',','.'));n=m[2]}else{m=l.match(/^(.+?)[\s|:\t]+([\d.,]+)\s*(?:cups?)?$/i);if(m){n=m[1];q=parseFloat(m[2].replace(',','.'))}}
   n=n.replace(/\|/g,' ').replace(/\s+/g,' ').trim();if(n&&q>=0)out.push({name:dKey(n),label:n,need:q})}return out}
 let dPlan=null;
 const DELIV=()=>C.DELIVERY_DAYS||[1,2,3,4,5];
 function consMissing(moves){if(!moves.length)return[];const first=moves.reduce((a,m)=>m.date<a?m.date:a,moves[0].date),t=today(),out=[];
-  for(let i=6;i>=0;i--){const d=addDays(t,-i);if(d<first||!DELIV().includes(U.dow(d)))continue;if(!moves.some(m=>m.kind==='used'&&m.date===d))out.push(d)}return out}
+  for(let i=6;i>=0;i--){const d=addDays(t,-i);if(d<first||!DELIV().includes(U.dow(d)))continue;if(!moves.some(m=>(m.kind==='used'&&m.date===d)||(m.kind==='count'&&m.date>=d)))out.push(d)}return out}  // counted on/after that day → nothing to enter
 async function loadMissing(force){if(!isAdmin())return;if(!force&&st.missAt&&Date.now()-st.missAt<60000)return;st.missAt=Date.now();
   try{const ms=await DB.dressingMoves();const m=consMissing(ms);const ch=JSON.stringify(m)!==JSON.stringify(st.missing||[]);st.missing=m;if(ch)render()}catch(e){console.warn('dressing moves',e)}}
 function missingCard(){const m=st.missing||[];if(!m.length||route().a==='dressings')return'';
@@ -536,9 +538,12 @@ async function renderDressings(){const keep={day:$('#dp_day')?.value,buf:$('#dp_
   $('#cs_none').onclick=()=>saveCons([{date:$('#cs_day').value,name:'__none__',label:'none',kind:'used',qty:0}]);
   // plan actions
   const draw=()=>{const needs=parseNeeds($('#dp_txt').value),pd=$('#dp_day').value||t,b=+$('#dp_buf').value/100;if(!needs.length){$('#dp_out').innerHTML='';dPlan=null;return}
-    const rows=needs.map(x=>{const stock=stockCalc(moves,x.name,t),want=Math.ceil(x.need*(1+b)),make=Math.max(0,want-Math.max(0,stock));return {...x,stock,want,make,isNew:!label[x.name]}});dPlan={rows,pd};
-    $('#dp_out').innerHTML=(miss.length?'<div class="card alert" style="margin-top:12px">Stock is <b>not confirmed</b> – consumption missing for '+miss.map(dayLabel).join(', ')+'. Enter it first for exact numbers.</div>':'')+
-      '<div class="scroll" style="margin-top:12px"><table class="stack"><thead><tr><th>Dressing</th><th class="n">Needed</th><th class="n">With extra</th><th class="n">In stock</th><th class="n">To produce</th></tr></thead><tbody>'+rows.map(r=>'<tr><td data-l="Dressing"><b>'+esc(r.label)+'</b>'+(r.isNew?' <span class="pill paused" title="Not seen before – check the spelling">new name</span>':'')+'</td><td data-l="Needed" class="n">'+fmtNum(r.need)+'</td><td data-l="With extra" class="n">'+fmtNum(r.want)+'</td><td data-l="In stock" class="n">'+fmtNum(r.stock)+'</td><td data-l="To produce" class="n"><b style="font-size:18px">'+fmtNum(r.make)+'</b></td></tr>').join('')+'</tbody></table></div>'+
+    const rows=needs.map(x=>{const stock=stockCalc(moves,x.name,t),want=Math.ceil(x.need*(1+b)),make=Math.max(0,want-Math.max(0,stock));return {...x,stock,want,make,isNew:!label[x.name],lc:lastCountOf(moves,x.name,t)}});dPlan={rows,pd};const nc=rows.filter(r=>!r.isNew&&r.lc!==t);
+    const ok=rows.filter(r=>r.make===0).length;
+    $('#dp_out').innerHTML='<div class="card" style="margin-top:12px"><b style="font-size:18px">'+(ok===rows.length?'✓ Stock is enough for '+dayLabel(pd):ok+' of '+rows.length+' enough · '+(rows.length-ok)+' to produce for '+dayLabel(pd))+'</b>'+
+      (nc.length?'<div class="small" style="margin-top:6px">Not counted today: <b>'+nc.map(r=>esc(r.label)).join(', ')+'</b> – their stock is calculated, not counted.</div>':'<div class="small mute" style="margin-top:6px">All of them were counted today.</div>')+
+      (miss.length?'<div class="small" style="margin-top:6px;color:var(--red,#b00)">Consumption missing for '+miss.map(dayLabel).join(', ')+' (no count after it).</div>':'')+'</div>'+
+      '<div class="scroll" style="margin-top:12px"><table class="stack"><thead><tr><th>Dressing</th><th class="n">Needed</th><th class="n">With extra</th><th class="n">In stock</th><th>Counted</th><th class="n">To produce</th></tr></thead><tbody>'+rows.map(r=>'<tr><td data-l="Dressing"><b>'+esc(r.label)+'</b>'+(r.isNew?' <span class="pill paused" title="Not seen before – check the spelling">new name</span>':'')+'</td><td data-l="Needed" class="n">'+fmtNum(r.need)+'</td><td data-l="With extra" class="n">'+fmtNum(r.want)+'</td><td data-l="In stock" class="n">'+fmtNum(r.stock)+'</td><td data-l="Counted">'+(r.lc===t?'<span class="pill done">today</span>':r.lc?'<span class="pill paused">'+esc(dayLabel(r.lc))+'</span>':'<span class="pill">never</span>')+'</td><td data-l="To produce" class="n">'+(r.make?'<b style="font-size:18px">'+fmtNum(r.make)+'</b>':'<span class="pill done">✓ enough</span>')+'</td></tr>').join('')+'</tbody></table></div>'+
       '<div class="row" style="margin-top:8px"><button class="pri" id="dp_add">Add '+rows.filter(r=>r.make>0).length+' dressing tasks to '+dayLabel(pd)+'</button></div><p class="small mute">Planning does not change the stock – only real consumption and counts do.</p>';
     $('#dp_add').onclick=savePlan};
   $('#dp_calc').onclick=draw;$('#dp_buf').onchange=draw;$('#dp_day').onchange=()=>{const w=U.dow($('#dp_day').value);$('#dp_buf').value=[4,5].includes(w)?'0':'10';draw()};
