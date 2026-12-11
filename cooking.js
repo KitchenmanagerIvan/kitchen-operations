@@ -94,6 +94,12 @@ const pill=(c,txt)=>'<span style="display:inline-block;background:'+c.bg+';color
 const lastTemps=(temps,mid)=>{const m={};for(const t of temps.filter(x=>x.mix_id===mid).sort((a,b)=>String(a.at).localeCompare(String(b.at))))m[t.tray]=t;return Object.values(m).sort((a,b)=>a.tray-b.tray)};
 const tcol=v=>v<75?{bg:'#DC2626',fg:'#fff'}:v<80?{bg:'#F59E0B',fg:'#2B1600'}:{bg:'#15A34A',fg:'#fff'};
 
+function nightLog(d){const ev=[];
+  for(const l of d.lines)if(l.status==='done'&&l.done_at){const diff=l.done_qty!=null&&l.qty!=null&&+l.done_qty!==+l.qty;
+    ev.push({at:l.done_at,by:l.done_by,what:(l.kind==='header'?'':'✓ ')+l.item+(l.qty!=null?' – '+(diff?fmtNum(l.done_qty)+' of ':'')+qu(l.qty,l.unit):''),flag:diff?['paused',+l.done_qty<+l.qty?'less':'more']:(l.slot_end&&new Date(l.done_at).getTime()>endMs(cur.date,l.slot_end)?['late','after '+l.slot_end]:null)})}
+  for(const t of d.temps){const m=d.mixes.find(x=>x.id===t.mix_id);ev.push({at:t.at,by:t.by_id,what:'🌡 '+(m?m.letter+' – ':'')+'tray '+t.tray+': '+fmtNum(t.temp)+' °C',flag:t.temp<75?['late','under 75']:t.temp<80?['paused','75–79']:['done','OK']})}
+  for(const m of d.mixes)if(m.status==='done'&&m.done_at)ev.push({at:m.done_at,by:m.done_by,what:'✓ Mix '+m.letter+' – '+m.name+' finished',flag:null});
+  return ev.sort((a,b)=>String(a.at).localeCompare(String(b.at)))}
 function missing(d,date,now){const late=[];for(const l of d.lines){if(l.status==='done')continue;const e=endMs(date,l.slot_end);if(e&&now>e)late.push(l)}return late}
 
 function draw(){const d=cur.data;if(!d)return;const {date,admin}=cur,now=Date.now(),me=st.me&&st.me.id;
@@ -111,10 +117,10 @@ function draw(){const d=cur.data;if(!d)return;const {date,admin}=cur,now=Date.no
     h+='<div class="row between" style="margin:16px 0 6px;padding:8px 12px;border-radius:10px;background:'+(over?'#DC2626':'#111827')+';color:#fff"><b style="font-size:17px">🕒 '+esc(g.slot||'No time')+'</b><b>'+dn+'/'+n+(dn===n?' ✓':over?' · late':'')+'</b></div>';
     for(const l of g.ls){const isH=l.kind==='header',c=isH?HEAD:(CATS[l.cat]||CATS.veg),ok=l.status==='done',diff=ok&&l.done_qty!=null&&l.qty!=null&&+l.done_qty!==+l.qty;
       h+='<div style="display:flex;gap:8px;align-items:stretch;margin:6px 0">'+
-        '<button data-ln="'+l.id+'" style="flex:1;display:flex;gap:12px;align-items:center;text-align:left;border:0;border-radius:12px;padding:12px 14px;min-height:62px;background:'+c.bg+';color:'+c.fg+';'+(ok?'opacity:.45;':'')+'">'+
+        '<button data-ln="'+l.id+'" style="flex:1;display:flex;gap:12px;align-items:center;text-align:left;border:0;border-radius:12px;padding:12px 14px;min-height:62px;background:'+c.bg+';color:'+c.fg+';'+(ok?'opacity:.6;':'')+'">'+
         '<span style="flex:none;width:34px;height:34px;border-radius:50%;border:3px solid '+c.fg+';display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:900">'+(ok?'✓':'')+'</span>'+
         '<span style="flex:1;min-width:0"><b style="font-size:18px;'+(ok?'text-decoration:line-through;':'')+'">'+esc(l.item)+'</b>'+(l.instr?'<div style="font-size:14px;font-weight:600;margin-top:2px">'+esc(l.instr)+'</div>':'')+
-        (ok?'<div style="font-size:12px;margin-top:2px">'+(diff?'<b>Brought '+fmtNum(l.done_qty)+' of '+fmtNum(l.qty)+' '+esc(l.unit)+'</b> · ':'')+esc(pName(l.done_by)||'')+' '+hm(l.done_at)+'</div>':'')+'</span>'+
+        (ok?'<div style="font-size:14px;margin-top:3px"><b style="font-size:16px">✓ '+hm(l.done_at)+'</b> · '+esc(pName(l.done_by)||'')+(diff?' · <b>Brought '+fmtNum(l.done_qty)+' of '+esc(qu(l.qty,l.unit))+'</b>':'')+'</div>':'')+'</span>'+
         (l.qty!=null?'<b style="font-size:20px;white-space:nowrap">'+esc(qu(l.qty,l.unit))+'</b>':'')+'</button>'+
         (!isH&&!ok&&l.qty!=null?'<button data-lq="'+l.id+'" aria-label="Brought a different amount" style="flex:none;width:56px;border-radius:12px;font-size:20px;font-weight:900">±</button>':'')+
         (admin?'<button data-le="'+l.id+'" aria-label="Edit or delete" style="flex:none;width:52px;border-radius:12px;font-size:20px">✎</button>':'')+'</div>'}}
@@ -129,11 +135,13 @@ function draw(){const d=cur.data;if(!d)return;const {date,admin}=cur,now=Date.no
     h+='<div class="card" style="margin:10px 0;'+(ok?'opacity:.6;':'')+'border:3px solid '+(ok?'#15A34A':bad.length?'#DC2626':'transparent')+'"><div class="row" style="gap:10px;align-items:center"><span style="background:'+CATS.sauce.bg+';color:#fff;font-weight:900;font-size:22px;border-radius:10px;padding:4px 12px">'+esc(m.letter||'·')+'</span><b style="font-size:18px;flex:1">'+esc(m.name)+'</b>'+(ok?'<span class="pill done">✓ Done</span>':'')+(admin?'<button data-me="'+m.id+'" aria-label="Edit or delete" style="min-width:52px;font-size:20px">✎</button>':'')+'</div>'+
       '<table style="margin:8px 0;width:100%"><tbody>'+(m.ingredients||[]).map(i=>'<tr><td style="font-size:16px">'+esc(i.name)+'</td><td class="n" style="font-size:18px"><b>'+fmtNum(i.qty)+' '+esc(i.unit||'')+'</b></td></tr>').join('')+'</tbody></table>'+
       (m.instr?'<div style="font-weight:700;margin-bottom:8px">'+esc(m.instr)+'</div>':'')+
-      '<div class="row" style="gap:6px;flex-wrap:wrap">'+tr.map(t=>{const c=tcol(t.temp);return '<button data-tt="'+m.id+'|'+t.tray+'" title="Measure this tray again" style="background:'+c.bg+';color:'+c.fg+';border:0;border-radius:10px;padding:8px 12px;font-weight:800">Tray '+t.tray+' · '+fmtNum(t.temp)+' °C</button>'}).join('')+'</div>'+
+      '<div class="row" style="gap:6px;flex-wrap:wrap">'+tr.map(t=>{const c=tcol(t.temp);return '<button data-tt="'+m.id+'|'+t.tray+'" title="Measure this tray again" style="background:'+c.bg+';color:'+c.fg+';border:0;border-radius:10px;padding:8px 12px;font-weight:800">Tray '+t.tray+' · '+fmtNum(t.temp)+' °C · '+hm(t.at)+'</button>'}).join('')+'</div>'+
       (bad.length?'<div style="color:#DC2626;font-weight:800;margin-top:6px">Under 75 °C: keep cooking, then tap the red tray to measure again.</div>':'')+
-      (ok?'<div class="small mute" style="margin-top:6px">'+esc(pName(m.done_by)||'')+' '+hm(m.done_at)+(admin?' · <button class="sm ghost" data-mreopen="'+m.id+'">Reopen</button>':'')+'</div>':
+      (ok?'<div style="margin-top:6px"><b>✓ '+hm(m.done_at)+'</b> · '+esc(pName(m.done_by)||'')+(admin?' · <button class="sm ghost" data-mreopen="'+m.id+'">Reopen</button>':'')+'</div>':
        '<div class="row" style="gap:8px;margin-top:10px"><button data-tt="'+m.id+'|'+next+'" style="flex:1;min-height:58px;font-size:18px;background:#111827;color:#fff;border:0;border-radius:12px">🌡 Tray '+next+' temperature</button>'+(tr.length&&!bad.length?'<button class="go" data-mdone="'+m.id+'" style="flex:1;min-height:58px;font-size:18px">✓ All trays done</button>':'')+'</div>')+'</div>'}
   if(admin)h+='<div class="row" style="margin-top:10px"><button id="ck_addm">+ Add mix</button></div>';
+  if(admin){const ev=nightLog(d);h+='<div class="row between" style="margin-top:30px"><h2 style="margin:0">🕒 What happened, hour by hour</h2>'+(ev.length?'<button id="ck_csv">⬇ CSV</button>':'')+'</div>'+
+    (ev.length?'<div class="scroll" style="margin-top:8px"><table class="stack"><thead><tr><th>Time</th><th>What</th><th>Who</th><th></th></tr></thead><tbody>'+ev.map(e=>'<tr><td data-l="Time"><b>'+hm(e.at)+'</b></td><td data-l="What">'+esc(e.what)+'</td><td data-l="Who">'+esc(pName(e.by)||'')+'</td><td data-l="">'+(e.flag?'<span class="pill '+e.flag[0]+'">'+esc(e.flag[1])+'</span>':'')+'</td></tr>').join('')+'</tbody></table></div>':'<div class="empty">Nothing ticked yet this night.</div>')}
   // ---- admin: who can open Cooking
   if(admin){const ppl=(st.people||[]).filter(p=>p.active&&!p.is_admin);
     h+='<h2 style="margin-top:30px">🔒 Who can open Cooking</h2><p class="small mute" style="margin-top:0">Only the people ticked here (and admins) see Cooking. Tap a name to give or take away access – e.g. when the cook is off.</p><div class="row" style="gap:6px">'+
@@ -157,6 +165,9 @@ function draw(){const d=cur.data;if(!d)return;const {date,admin}=cur,now=Date.no
   main().querySelectorAll('[data-mdone]').forEach(b=>b.onclick=()=>{const m=d.mixes.find(x=>x.id===b.dataset.mdone);act({t:'mix',id:m.id,p:{status:'done',done_by:me,done_at:new Date().toISOString()}});toast('✓ '+m.letter+' – '+m.name)});
   main().querySelectorAll('[data-mreopen]').forEach(b=>b.onclick=()=>act({t:'mix',id:b.dataset.mreopen,p:{status:'todo',done_by:null,done_at:null}}));
   if(!admin)return;
+  if($('#ck_csv'))$('#ck_csv').onclick=()=>{const ev=nightLog(d),q=v=>'"'+String(v==null?'':v).replace(/"/g,'""')+'"';
+    const csv='Date,Time,What,Who,Note\n'+ev.map(e=>[date,hm(e.at),e.what,pName(e.by)||'',e.flag?e.flag[1]:''].map(q).join(',')).join('\n');
+    const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv'}));a.download='cooking-night-'+date+'.csv';document.body.appendChild(a);a.click();a.remove()};
   main().querySelectorAll('[data-le]').forEach(b=>b.onclick=()=>lineDialog(d.lines.find(x=>x.id===b.dataset.le)));
   main().querySelectorAll('[data-me]').forEach(b=>b.onclick=()=>mixDialog(d.mixes.find(x=>x.id===b.dataset.me)));
   $('#ck_addl').onclick=()=>lineDialog(null);$('#ck_addm').onclick=()=>mixDialog(null);
