@@ -55,6 +55,8 @@ async function loadDay(day,force){
   }
   await refresh();
 }
+// only screens that show live task data redraw by themselves – forms (catering, recipes, dressings, people…) are never wiped while you type
+function liveRoute(){const r=route();if(r.name==='admin')return !r.a||r.a==='day';return r.name==='home'||r.name==='day'||r.name==='task'}
 async function refresh(){try{
   const d=st.loadedDay;const [tasks,msgs,hands,people]=await Promise.all([DB.tasks(d),DB.messages(),DB.handovers(3),DB.profiles()]);
   if(d!==st.loadedDay)return;
@@ -64,7 +66,7 @@ async function refresh(){try{
   st.tasks=tasks;st.msgs=msgs;st.hands=hands;st.people=people;
   const meNow=people.find(p=>p.id===st.me.id);if(meNow){st.me=meNow;if(!meNow.active){render();return}}
   if(!st.dressLoaded){st.dressLoaded=true;DB.dressingNames().then(d=>{st.dress=d}).catch(()=>{st.dressLoaded=false})}
-  if(navigator.onLine)banner('');render();helpAlert();if(isAdmin()&&d===today()&&!st.carryLoaded){st.carryLoaded=true;loadCarry()}if(isAdmin())loadMissing();if(st.push===undefined||st.push===null){st.push='';checkPush()}
+  if(navigator.onLine)banner('');if(liveRoute())render();helpAlert();if(isAdmin()&&d===today()&&!st.carryLoaded){st.carryLoaded=true;loadCarry()}if(isAdmin())loadMissing();if(st.push===undefined||st.push===null){st.push='';checkPush()}
 }catch(e){banner('Data can’t be reached: '+(e.message||e),'warn')}}
 
 /* ---------------- shell ---------------- */
@@ -494,7 +496,7 @@ const DELIV=()=>C.DELIVERY_DAYS||[1,2,3,4,5];
 function consMissing(moves){if(!moves.length)return[];const first=moves.reduce((a,m)=>m.date<a?m.date:a,moves[0].date),t=today(),out=[];
   for(let i=6;i>=0;i--){const d=addDays(t,-i);if(d<first||!DELIV().includes(U.dow(d)))continue;if(!moves.some(m=>(m.kind==='used'&&m.date===d)||(m.kind==='count'&&m.date>=d)))out.push(d)}return out}  // counted on/after that day → nothing to enter
 async function loadMissing(force){if(!isAdmin())return;if(!force&&st.missAt&&Date.now()-st.missAt<60000)return;st.missAt=Date.now();
-  try{const ms=await DB.dressingMoves();const m=consMissing(ms);const ch=JSON.stringify(m)!==JSON.stringify(st.missing||[]);st.missing=m;if(ch)render()}catch(e){console.warn('dressing moves',e)}}
+  try{const ms=await DB.dressingMoves();const m=consMissing(ms);const ch=JSON.stringify(m)!==JSON.stringify(st.missing||[]);st.missing=m;if(ch&&liveRoute())render()}catch(e){console.warn('dressing moves',e)}}
 function missingCard(){const m=st.missing||[];if(!m.length||route().a==='dressings')return'';
   return '<div class="card alert"><h3>🥗 Dressing consumption missing</h3>Enter how many cups were really used on <b>'+m.map(dayLabel).join(', ')+'</b> – until then the stock is not confirmed.<div style="margin-top:10px"><a class="pill late" href="#/admin/dressings" style="text-decoration:none;padding:8px 14px;font-size:15px">Enter consumption ›</a></div></div>'}
 async function renderDressings(){const keep={day:$('#dp_day')?.value,buf:$('#dp_buf')?.value,txt:$('#dp_txt')?.value,ctxt:$('#cs_txt')?.value};main().innerHTML='<div class="band"><p class="mute">Loading stock…</p></div>';
