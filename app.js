@@ -78,7 +78,7 @@ function shell(){const r=route();const adm=isAdmin();
   if($('#admBtn'))$('#admBtn').onclick=()=>go('#/admin');if($('#repBtn'))$('#repBtn').onclick=()=>go('#/report');
   if($('#outBtn'))$('#outBtn').onclick=async()=>{if(st.push==='on'){try{const reg=await navigator.serviceWorker.getRegistration();const sub=reg&&await reg.pushManager.getSubscription();if(sub){await DB.removePush(sub.endpoint);await sub.unsubscribe()}}catch(e){}}st.push=null;st.homeArea=null;await DB.signOut();st.me=null;if(st.unsub)st.unsub();st.unsub=null;st.loadedDay=null;st.dressLoaded=false;go('#/')};
   const sub=$('#subnav');
-  if(adm&&r.name==='admin'){const items=[['','Today'],['dressings','Dressings'],['report','Report'],...(C.FEATURES&&C.FEATURES.catering?[['catering','Catering']]:[]),['week','Week'],...(C.FEATURES&&C.FEATURES.repeating?[['repeat','Repeating']]:[]),['messages','Messages'],['people','People'],['stats','Times'],['qr','QR']];
+  if(adm&&r.name==='admin'){const items=[['','Today'],['dressings','Dressings'],['report','Report'],...(C.FEATURES&&C.FEATURES.catering?[['catering','Catering']]:[]),['cooking','Cooking'],['week','Week'],...(C.FEATURES&&C.FEATURES.repeating?[['repeat','Repeating']]:[]),['messages','Messages'],['people','People'],['stats','Times'],['qr','QR']];
     const cur=r.a==='day'?'':(r.a==='recipe'||r.a==='cevent')?'catering':r.a;sub.innerHTML=items.map(([k,l])=>'<a href="#/admin'+(k?'/'+k:'')+'"'+(cur===k?' aria-current="page"':'')+'>'+l+'</a>').join('');sub.hidden=false}
   else sub.hidden=true;}
 
@@ -102,6 +102,7 @@ async function render(){shell();const r=route();
     if(sub==='dressings')return renderDressings();
     if(sub==='report')return renderReport(r.b||today(),'#/admin/report/');
     if(sub==='catering'||sub==='recipe'||sub==='cevent')return catering(r);
+    if(sub==='cooking')return cooking(r);
     if(sub==='repeat')return renderRepeat();
     if(sub==='messages')return keepInputs(renderMsgs);
     if(sub==='people')return keepInputs(renderPeople);
@@ -111,6 +112,7 @@ async function render(){shell();const r=route();
   if(r.name==='handover')return keepInputs(renderHandover);
   if(r.name==='count')return renderCount();
   if(r.name==='catering'||r.name==='print')return catering(r);
+  if(r.name==='cooking')return cooking(r);
   if(r.name==='report'){if(!st.me.can_report&&!isAdmin()){go('#/');return}return renderReport(r.a||today(),'#/report/')}
   const d=r.name==='day'&&r.a?r.a:today();st.day=d;
   if(st.loadedDay!==d){await loadDay(d);return}
@@ -137,9 +139,9 @@ function bindDayer(base){main().querySelectorAll('[data-day]').forEach(b=>b.oncl
 
 function renderHome(){const d=st.day,ro=d!==today()&&d!==addDays(today(),1),me=st.me.id;
   const all=st.tasks.filter(t=>mine(t)||(open(t)&&t.status==='todo')||(t.worker===me)||(t.helper===me&&t.help_status==='sent'));
-  const AREAS=[['prep','Prep']].concat(C.FEATURES&&C.FEATURES.catering?[['catering','🍽 Catering']]:[]);
+  const AREAS=[['prep','Prep']].concat(C.FEATURES&&C.FEATURES.catering?[['catering','🍽 Catering']]:[]).concat([['cooking','🔥 Cooking']]);
   const areaOf=t=>t.area||'prep',pend=a=>all.filter(t=>areaOf(t)===a&&t.status!=='done').length;
-  if(!st.homeArea||!AREAS.some(x=>x[0]===st.homeArea))st.homeArea=(!pend('prep')&&AREAS.some(([a])=>a!=='prep'&&pend(a)))?AREAS.find(([a])=>a!=='prep'&&pend(a))[0]:'prep';
+  if(!st.homeArea||st.homeArea==='cooking'||!AREAS.some(x=>x[0]===st.homeArea))st.homeArea=(!pend('prep')&&AREAS.some(([a])=>a!=='prep'&&pend(a)))?AREAS.find(([a])=>a!=='prep'&&pend(a))[0]:'prep';
   const area=st.homeArea,list=all.filter(t=>areaOf(t)===area);
   const byTime=(a,b)=>(a.ready_by?readyMs(a.date,a.ready_by):9e15)-(b.ready_by?readyMs(b.date,b.ready_by):9e15)||(a.sort||0)-(b.sort||0);
   const own=list.filter(t=>!open(t));
@@ -158,7 +160,7 @@ function renderHome(){const d=st.day,ro=d!==today()&&d!==addDays(today(),1),me=s
   h+=msgs.map(m=>'<div class="card msg"><h3>📣 Team message</h3>'+esc(m.body).replace(/\n/g,'<br>')+'</div>').join('');
   if(hand)h+='<div class="card hand"><h3>Handover from '+esc(pName(hand.author)||'last shift')+' · '+hm(hand.created_at)+'</h3>'+esc(hand.body).replace(/\n/g,'<br>')+'</div>';
   if(!ro)h+=pushCard(isAdmin());
-  if(isAdmin()&&!ro)h+=helpCards()+missingCard();
+  if(isAdmin()&&!ro)h+=helpCards()+'<div id="cookAlert"></div>'+missingCard();
   h+=asks.map(t=>'<div class="card ask"><h3>Did you do this together?</h3><b>'+esc(pName(t.worker))+'</b> says you did <b>'+esc(t.item)+'</b> ('+qtyTxt(t)+') together.<div class="row" style="margin-top:10px"><button class="go" data-pa="accepted" data-id="'+t.id+'">Yes, confirm</button><button data-pa="declined" data-id="'+t.id+'">No</button></div></div>').join('');
   if(warn.length)h+='<div class="card alert"><h3>⏰ Ready-by times</h3>'+warn.map(t=>esc(t.item)+' – '+(timing(t)==='late'?'<b>late</b> (was '+t.ready_by+')':'ready by <b>'+t.ready_by+'</b>')).join('<br>')+
 '</div>';
@@ -172,7 +174,7 @@ function renderHome(){const d=st.day,ro=d!==today()&&d!==addDays(today(),1),me=s
   h+=sec('Done',done);
   if(!ro)h+='<div style="margin-top:28px" class="row"><button id="handBtn">✍️ Write handover note</button><button id="cntBtn">🥗 Count dressing stock</button>'+(C.FEATURES&&C.FEATURES.catering?'<button id="catBtn">🍽 Catering</button>':'')+'</div>';
   main().innerHTML=h+'</div>';bindDayer('#/day/');bindTickets();bindHelp();
-  main().querySelectorAll('[data-harea]').forEach(b=>b.onclick=()=>{st.homeArea=b.dataset.harea;render()});
+  main().querySelectorAll('[data-harea]').forEach(b=>b.onclick=()=>{if(b.dataset.harea==='cooking')return go('#/cooking');st.homeArea=b.dataset.harea;render()});
   if($('#handBtn'))$('#handBtn').onclick=()=>go('#/handover');if($('#cntBtn'))$('#cntBtn').onclick=()=>go('#/count');if($('#catBtn'))$('#catBtn').onclick=()=>go('#/catering');
   bindPush();
   if($('#catDay')){const fill=(n)=>window.PrepCatering?window.PrepCatering.dayCards(d,$('#catDay'),list):n<40&&setTimeout(()=>fill(n+1),250);fill(0)}
@@ -333,7 +335,7 @@ function renderBoard(){const d=st.day,ar=st.boardArea||'all',ts=ar==='all'?st.ta
   const n=ts.length,done=ts.filter(t=>t.status==='done').length,doing=ts.filter(t=>t.status==='doing'||t.status==='paused').length,late=ts.filter(t=>['late','donelate'].includes(timing(t))).length;
   const mins=ts.reduce((a,t)=>a+elapsed(t),0)/60000;
   let h='<div class="band"><div class="dayer"><button data-aday="'+addDays(d,-1)+'" aria-label="Previous day">‹</button><b>'+(d===today()?'Today · ':'')+dayLabel(d)+'</b><button data-aday="'+addDays(d,1)+'" aria-label="Next day">›</button></div>';
-  h+=carryCard(d)+missingCard();
+  h+=carryCard(d)+'<div id="cookAlert"></div>'+missingCard();
   if(C.FEATURES&&C.FEATURES.catering)h+='<div class="row" style="margin:6px 0">'+[['all','All'],['prep','Prep'],['catering','🍽 Catering']].map(([k,l])=>'<button data-area="'+k+'"'+(ar===k?' class="pri"':'')+'>'+l+'</button>').join('')+'</div>';
   h+='<div class="row between"><h1>Prep board</h1><input type="date" id="dpick" value="'+d+'" aria-label="Pick a day"></div>';
   h+='<div class="kpis">'+[['Tasks',n],['Done',done],['In progress',doing],['Late',late],['Complete',n?Math.round(done/n*100)+'%':'–'],['Minutes logged',Math.round(mins)]].map(k=>'<div class="kpi"><span class="small mute">'+k[0]+'</span><b>'+k[1]+'</b></div>').join('')+'</div>';
@@ -706,6 +708,12 @@ function catering(r,tries){if(!(C.FEATURES&&C.FEATURES.catering)){main().innerHT
   if(!window.PrepCatering){if((tries||0)<40){main().innerHTML='<div class="band"><p class="mute">Loading catering…</p></div>';setTimeout(()=>{if(location.hash.includes('catering')||location.hash.includes('recipe')||location.hash.includes('cevent')||location.hash.startsWith('#/print'))catering(route(),(tries||0)+1)},250);return}
     main().innerHTML='<div class="band"><div class="empty">Catering could not load. Check the internet and refresh.</div></div>';return}
   try{return window.PrepCatering.render(r)}catch(e){console.error(e);main().innerHTML='<div class="band"><div class="empty">Catering could not open: '+esc(e.message)+'</div></div>'}}
+function cooking(r,tries){if(!window.PrepCooking){if((tries||0)<40){main().innerHTML='<div class="band"><p class="mute">Loading cooking…</p></div>';setTimeout(()=>{if(location.hash.includes('cooking'))cooking(route(),(tries||0)+1)},250);return}
+    main().innerHTML='<div class="band"><div class="empty">Cooking could not load. Check the internet and refresh.</div></div>';return}
+  try{return window.PrepCooking.render(r)}catch(e){console.error(e);main().innerHTML='<div class="band"><div class="empty">Cooking could not open: '+esc(e.message)+'</div></div>'}}
+// manager: cooking alert (missing items / tray under 75 °C) wherever the screen has a slot for it
+new MutationObserver(()=>{const el=document.querySelector('#cookAlert:not([data-on])');if(el&&window.PrepCooking){el.dataset.on=1;const c=st.cookAlertHtml;if(c)el.innerHTML=c;
+  if(!st.cookAlertAt||Date.now()-st.cookAlertAt>60000){st.cookAlertAt=Date.now();window.PrepCooking.alertInto(el).then(()=>{st.cookAlertHtml=el.innerHTML})}}}).observe(document.getElementById('main')||document.body,{childList:true,subtree:true});
 window.PrepApp={state:st,parseLine};
 window.PrepCore={route,st,DB,C,U,esc,fmtNum,hm,dayLabel,addDays,today,go,render,refresh,toast,err,banner,isAdmin,activePeople,pName,main,$,compress,act,ACT};
 document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('[data-rcp]');if(!b)return;e.preventDefault();e.stopPropagation();const t=st.tasks.find(x=>x.id===b.dataset.rcp);if(t&&window.PrepCatering)window.PrepCatering.openFor(t)},true);

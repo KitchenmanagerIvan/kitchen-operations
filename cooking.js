@@ -1,0 +1,194 @@
+/* Kitchen Operations · COOKING
+   Night plan (time slots, colour per ingredient, tick "brought / done")
+   + cooking mixes (dish letter, ingredients, core temperature of EVERY tray, min 75 °C).
+   Works offline: ticks and temperatures are kept on the phone and sent when the internet is back. */
+(function(){
+const K=window.PrepCore;const {st,DB,esc,hm,dayLabel,addDays,go,toast,err,isAdmin,pName,main,$}=K;
+
+// exact quantities – never rounded (22.95 kg stays 22.95 kg)
+const fmtNum=v=>v==null||v===''?'':String(Math.round(+v*1000)/1000);
+const qu=(q,u)=>fmtNum(q)+' '+(+q===1&&u==='trays'?'tray':u||'');
+/* ---------- colours (strong, easy to tell apart) ---------- */
+const CATS={
+  sauce:  {l:'Sauces',          bg:'#8B3A12', fg:'#fff'},
+  carb:   {l:'Carbs',           bg:'#F59E0B', fg:'#2B1600'},
+  veg:    {l:'Veg',             bg:'#15A34A', fg:'#fff'},
+  protein:{l:'Frozen protein',  bg:'#DB2777', fg:'#fff'},
+  can:    {l:'Can / vacuum',    bg:'#1D4ED8', fg:'#fff'}};
+const HEAD={bg:'#FACC15',fg:'#1D1400'};
+const key=s=>String(s||'').toLowerCase().replace(/\s+/g,' ').trim();
+function guessCat(item,instr,cats){const k=key(item);if(cats&&cats[k]&&CATS[cats[k]])return cats[k];const i=String(instr||'');
+  if(/\bopen\b|\bvac(uum)?\b|\bcan\b/i.test(i))return 'can';
+  if(/chicken|beef|pork|turkey|salmon|fish|gyros|kebab|meatball|burger(?!\s*bun)|tofu|falafel|lamb|shrimp|prawn|schnitzel|sausage/i.test(item))return 'protein';
+  if(/sauce|curry|bolognese|ragout|ragu|soup|stew|lasagn|tortellini|makhani|phanaeng|panang|gravy|chili|masala|dal\b|pesto/i.test(item))return 'sauce';
+  if(/rice|bulgur|penne|pasta|fusilli|noodle|barley|quinoa|couscous|\bbun\b|bread|potato|wedges|gnocchi|mash|wrap|tortilla|spaghetti/i.test(item))return 'carb';
+  if(/chickpea|beans|corn|tuna|lentil|olive|jalape|pickled|frijoles|canned/i.test(item))return 'can';
+  return 'veg'}
+const normUnit=u=>{u=String(u||'').toLowerCase();if(/^(ta?r?a?ys?|tarys|treys?)$/.test(u))return 'trays';if(u==='gr')return 'g';if(u==='lt')return 'l';if(/^(boxe?s?)$/.test(u))return 'box';if(/^(pc|pcs|stk|uds?)$/.test(u))return 'pcs';if(/^(cans?)$/.test(u))return 'can';return u};
+// cooking and serving the hot trays: 04:00 – 08:30 (end of her shift)
+const MIX_FROM='04:00',MIX_END='08:30';
+const cal=(d)=>{const x=d||new Date();return x.getFullYear()+'-'+String(x.getMonth()+1).padStart(2,'0')+'-'+String(x.getDate()).padStart(2,'0')};
+// the night plan belongs to the morning it is for: after 12:00 the phone already shows tomorrow's night
+const planDate=()=>{const n=new Date();return n.getHours()<12?cal(n):cal(new Date(n.getTime()+864e5))};
+const endMs=(date,end)=>{if(!end)return null;const [h,m]=end.split(':').map(Number);const d=new Date(date+'T00:00:00');d.setHours(h,m,0,0);if(h>=12)d.setDate(d.getDate()-1);return d.getTime()};
+
+/* ---------- paste parsers ---------- */
+function parsePlan(txt,cats){const out=[];let slot='',end=null,sort=0;
+  for(const raw of String(txt).split(/\r?\n/)){if(!raw.trim())continue;let c=(raw.includes('\t')?raw.split('\t'):raw.split('|')).map(x=>x.trim());
+    if(c.length===1)c=['',c[0],'',''];
+    let [t,it,q,ins]=[c[0]||'',c[1]||'',c[2]||'',c.slice(3).filter(Boolean).join(' · ')];
+    if(t){slot=t.replace(/\s+/g,'');const m=slot.match(/(\d{1,2})[:.](\d{2})\s*$/);end=m?m[1].padStart(2,'0')+':'+m[2]:null}
+    if(!it)continue;
+    if(!q&&!ins){out.push({kind:'header',item:it,qty:null,unit:'',instr:'',slot,slot_end:end,sort:sort++,cat:''});continue}
+    const unsure=/\?/.test(q);const m=q.replace(/\?+/g,'').trim().match(/^([\d.,]+)\s*([a-zA-Zäöü]*)/);
+    const qty=m?parseFloat(m[1].replace(',','.')):null,unit=m?normUnit(m[2]):'';
+    out.push({kind:'line',item:it,qty,unit,instr:ins+(unsure?(ins?' · ':'')+'check quantity ??':''),slot,slot_end:end,sort:sort++,cat:guessCat(it,ins,cats)})}
+  return out}
+function parseMixes(txt){const streams=[[],[]];
+  for(const raw of String(txt).split(/\r?\n/)){if(!raw.trim())continue;const c=raw.split('\t').map(x=>x.trim());
+    // two tables side by side in Excel: first 2 cells = left, the rest = right
+    const L=c.slice(0,2).filter(Boolean),R=c.slice(2).filter(Boolean);if(L.length)streams[0].push(L);if(R.length)streams[1].push(R)}
+  const out=[];let cur=null,sort=0;
+  for(const rows of streams)for(const cells of rows){
+    const title=cells.length===1&&cells[0].match(/^([A-Z]{1,2}\d?(?:\s*\([^)]*\))?)\s*[–—-]\s*(.+)$/);
+    if(title){cur={letter:title[1].trim(),name:title[2].trim(),ingredients:[],instr:'',sort:sort++};out.push(cur);continue}
+    if(!cur)continue;
+    if(cells.length>=2){const m=cells[1].match(/^([\d.,]+)\s*([a-zA-Z]*)/);if(m){cur.ingredients.push({name:cells[0],qty:parseFloat(m[1].replace(',','.')),unit:normUnit(m[2])});continue}}
+    cur.instr=(cur.instr?cur.instr+' ':'')+cells.join(' ')}
+  return out}
+
+/* ---------- offline: keep on the phone, send when back online ---------- */
+const QK='ko.cookq',CK=d=>'ko.cook.'+d;
+const getQ=()=>{try{return JSON.parse(localStorage.getItem(QK)||'[]')}catch(e){return[]}},setQ=a=>{try{localStorage.setItem(QK,JSON.stringify(a))}catch(e){}};
+const isNet=e=>!navigator.onLine||/fetch|network|load failed|timeout|offline|internet/i.test(String(e&&e.message||e));
+let flushing=false;
+async function flush(){if(flushing||!getQ().length)return paintSync();flushing=true;let sentAny=false;
+  try{while(getQ().length){const op=getQ()[0];
+      try{if(op.t==='line')await DB.cookUpdLine(op.id,op.p);else if(op.t==='mix')await DB.cookUpdMix(op.id,op.p);else if(op.t==='temp')await DB.cookAddTemp(op.r);sentAny=true}
+      catch(e){if(isNet(e))break;toast('Not saved: '+(e.message||e));sentAny=true}
+      const a=getQ();a.shift();setQ(a)}}
+  finally{flushing=false;paintSync();if(sentAny&&!getQ().length&&onCookPage()&&navigator.onLine)load(cur.date,true)}}
+window.addEventListener('online',()=>flush());setInterval(()=>{if(navigator.onLine)flush()},15000);
+function paintSync(){const el=$('#ck_sync');if(!el)return;const n=getQ().length;
+  el.innerHTML=!navigator.onLine?'<div class="card" style="background:#1f2937;color:#fff;margin:8px 0">📶 <b>No internet</b> – keep working. '+(n?n+' change'+(n>1?'s':'')+' saved on this phone, ':'')+'they are sent when the internet is back.</div>'
+    :n?'<div class="card" style="margin:8px 0">⏳ Sending '+n+' change'+(n>1?'s':'')+'…</div>':''}
+window.addEventListener('offline',paintSync);
+function applyQ(d){for(const op of getQ()){if(op.t==='line'){const l=d.lines.find(x=>x.id===op.id);if(l)Object.assign(l,op.p)}else if(op.t==='mix'){const m=d.mixes.find(x=>x.id===op.id);if(m)Object.assign(m,op.p)}else if(op.t==='temp'&&!d.temps.some(t=>t.id===op.r.id))d.temps.push({...op.r})}return d}
+function act(op){const a=getQ();a.push(op);setQ(a);applyQ(cur.data);try{localStorage.setItem(CK(cur.date),JSON.stringify(cur.data))}catch(e){}draw();flush()}
+const uuid=()=>crypto.randomUUID?crypto.randomUUID():'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>{const r=Math.random()*16|0;return (c==='x'?r:(r&3|8)).toString(16)});
+
+/* ---------- page ---------- */
+let cur={date:null,admin:false,data:null,at:0};
+const onCookPage=()=>/^#\/(admin\/)?cooking/.test(location.hash);
+async function load(date,silent){let d=null;
+  try{d=await DB.cookDay(date);try{localStorage.setItem(CK(date),JSON.stringify(d))}catch(e){}}
+  catch(e){try{d=JSON.parse(localStorage.getItem(CK(date))||'null')}catch(x){}if(!d){if(!silent)main().innerHTML='<div class="band"><div class="empty">'+(isNet(e)?'No internet and this night’s plan is not saved on this phone yet. Open the Cooking page once with internet.':'Could not load cooking: '+esc(e.message)+(isAdmin()?'. Did you run 13_cooking.sql in Supabase?':''))+'</div></div>';return}}
+  if(cur.date!==date)return;cur.data=applyQ(d);cur.at=Date.now();if(!(silent&&document.querySelector('dialog[open]')))draw()}
+function render(r){const admin=r.name==='admin'&&isAdmin();const day=(admin?r.b:r.a);const date=/^\d{4}-\d{2}-\d{2}$/.test(day||'')?day:planDate();
+  cur={date,admin,data:null,at:0};main().innerHTML='<div class="band"><p class="mute">Loading cooking…</p></div>';
+  try{const c=JSON.parse(localStorage.getItem(CK(date))||'null');if(c){cur.data=applyQ(c);draw()}}catch(e){}
+  load(date);clearInterval(K.st.cookTimer);K.st.cookTimer=setInterval(()=>{if(!onCookPage()){clearInterval(K.st.cookTimer);return}if(navigator.onLine&&!getQ().length&&!document.activeElement.matches('textarea,input'))load(cur.date,true)},30000)}
+
+const pill=(c,txt)=>'<span style="display:inline-block;background:'+c.bg+';color:'+c.fg+';border-radius:8px;padding:3px 10px;font-weight:800;font-size:13px">'+esc(txt)+'</span>';
+const lastTemps=(temps,mid)=>{const m={};for(const t of temps.filter(x=>x.mix_id===mid).sort((a,b)=>String(a.at).localeCompare(String(b.at))))m[t.tray]=t;return Object.values(m).sort((a,b)=>a.tray-b.tray)};
+const tcol=v=>v<75?{bg:'#DC2626',fg:'#fff'}:v<80?{bg:'#F59E0B',fg:'#2B1600'}:{bg:'#15A34A',fg:'#fff'};
+
+function missing(d,date,now){const late=[];for(const l of d.lines){if(l.status==='done')continue;const e=endMs(date,l.slot_end);if(e&&now>e)late.push(l)}return late}
+
+function draw(){const d=cur.data;if(!d)return;const {date,admin}=cur,now=Date.now(),me=st.me&&st.me.id;
+  const base=admin?'#/admin/cooking/':'#/cooking/';
+  let h='<div class="band"><div class="row between"><h1 style="margin:0">🔥 Cooking</h1>'+(admin?'':'<button id="ck_home">‹ Prep</button>')+'</div>'+
+    '<div class="dayer" style="margin-top:8px"><button data-ckd="'+addDays(date,-1)+'" aria-label="Previous night">‹</button><b>Night to '+esc(dayLabel(date))+'</b><button data-ckd="'+addDays(date,1)+'" aria-label="Next night">›</button></div>'+
+    (date!==planDate()?'<div class="viewonly row between"><span>Another night.</span><button data-ckd="'+planDate()+'">Back to tonight</button></div>':'')+'<div id="ck_sync"></div>';
+  const lines=d.lines,done=lines.filter(l=>l.status==='done').length,late=missing(d,date,now);
+  if(late.length)h+='<div class="card alert"><h3>⚠️ '+late.length+' not ticked in time</h3>'+late.map(l=>'<b>'+esc(l.item)+'</b>'+(l.qty!=null?' '+fmtNum(l.qty)+' '+esc(l.unit):'')+' <span class="small">('+esc(l.slot)+')</span>').join(' · ')+'</div>';
+  // ---- 1 · night plan
+  h+='<h2 style="margin-top:16px">Night plan <span class="pill'+(lines.length&&done===lines.length?' done':'')+'">'+done+'/'+lines.length+'</span></h2>';
+  if(!lines.length)h+='<div class="empty">'+(admin?'No night plan yet – paste it below.':'No night plan for this night yet.')+'</div>';
+  const slots=[];for(const l of lines){let g=slots.find(s=>s.slot===l.slot);if(!g){g={slot:l.slot,end:l.slot_end,ls:[]};slots.push(g)}g.ls.push(l)}
+  for(const g of slots){const n=g.ls.length,dn=g.ls.filter(l=>l.status==='done').length,e=endMs(date,g.end),over=e&&now>e&&dn<n;
+    h+='<div class="row between" style="margin:16px 0 6px;padding:8px 12px;border-radius:10px;background:'+(over?'#DC2626':'#111827')+';color:#fff"><b style="font-size:17px">🕒 '+esc(g.slot||'No time')+'</b><b>'+dn+'/'+n+(dn===n?' ✓':over?' · late':'')+'</b></div>';
+    for(const l of g.ls){const isH=l.kind==='header',c=isH?HEAD:(CATS[l.cat]||CATS.veg),ok=l.status==='done',diff=ok&&l.done_qty!=null&&l.qty!=null&&+l.done_qty!==+l.qty;
+      h+='<div style="display:flex;gap:8px;align-items:stretch;margin:6px 0">'+
+        '<button data-ln="'+l.id+'" style="flex:1;display:flex;gap:12px;align-items:center;text-align:left;border:0;border-radius:12px;padding:12px 14px;min-height:62px;background:'+c.bg+';color:'+c.fg+';'+(ok?'opacity:.45;':'')+'">'+
+        '<span style="flex:none;width:34px;height:34px;border-radius:50%;border:3px solid '+c.fg+';display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:900">'+(ok?'✓':'')+'</span>'+
+        '<span style="flex:1;min-width:0"><b style="font-size:18px;'+(ok?'text-decoration:line-through;':'')+'">'+esc(l.item)+'</b>'+(l.instr?'<div style="font-size:14px;font-weight:600;margin-top:2px">'+esc(l.instr)+'</div>':'')+
+        (ok?'<div style="font-size:12px;margin-top:2px">'+(diff?'<b>Brought '+fmtNum(l.done_qty)+' of '+fmtNum(l.qty)+' '+esc(l.unit)+'</b> · ':'')+esc(pName(l.done_by)||'')+' '+hm(l.done_at)+'</div>':'')+'</span>'+
+        (l.qty!=null?'<b style="font-size:20px;white-space:nowrap">'+esc(qu(l.qty,l.unit))+'</b>':'')+'</button>'+
+        (!isH&&!ok&&l.qty!=null?'<button data-lq="'+l.id+'" aria-label="Brought a different amount" style="flex:none;width:56px;border-radius:12px;font-size:20px;font-weight:900">±</button>':'')+
+        (admin&&!isH?'<select data-lc="'+l.id+'" aria-label="Colour" style="flex:none;width:44px;padding:0;background:'+c.bg+';color:'+c.fg+'">'+Object.entries(CATS).map(([k,v])=>'<option value="'+k+'"'+(k===l.cat?' selected':'')+'>'+v.l+'</option>').join('')+'</select>':'')+'</div>'}}
+  if(lines.length)h+='<div class="row" style="gap:6px;margin-top:10px">'+Object.values(CATS).map(c=>pill(c,c.l)).join('')+'</div>';
+  // ---- 2 · mixes
+  const mixes=[...d.mixes].sort((a,b)=>(a.status==='done')-(b.status==='done')||a.sort-b.sort);const mEnd=endMs(date,MIX_END),mLate=now>mEnd&&mixes.some(m=>m.status!=='done');
+  h+='<div class="row between" style="margin:26px 0 6px;padding:8px 12px;border-radius:10px;background:'+(mLate?'#DC2626':'#111827')+';color:#fff"><b style="font-size:17px">🕒 '+MIX_FROM+' – '+MIX_END+' · cook and serve</b><b>'+mixes.filter(m=>m.status==='done').length+'/'+mixes.length+(mLate?' · late':'')+'</b></div>';
+  h+='<h2 style="margin-top:8px">Cooking mixes <span class="pill'+(mixes.length&&mixes.every(m=>m.status==='done')?' done':'')+'">'+mixes.filter(m=>m.status==='done').length+'/'+mixes.length+'</span></h2><p class="small mute" style="margin-top:0">Core temperature of <b>every tray</b>: at least <b>75 °C</b>, ideally 80 °C.</p>';
+  if(!mixes.length)h+='<div class="empty">'+(admin?'No mixes yet – paste them below.':'No mixes for this night yet.')+'</div>';
+  for(const m of mixes){const tr=lastTemps(d.temps,m.id),bad=tr.filter(t=>t.temp<75),ok=m.status==='done',next=(tr.reduce((a,t)=>Math.max(a,t.tray),0))+1;
+    h+='<div class="card" style="margin:10px 0;'+(ok?'opacity:.6;':'')+'border:3px solid '+(ok?'#15A34A':bad.length?'#DC2626':'transparent')+'"><div class="row" style="gap:10px;align-items:center"><span style="background:'+CATS.sauce.bg+';color:#fff;font-weight:900;font-size:22px;border-radius:10px;padding:4px 12px">'+esc(m.letter||'·')+'</span><b style="font-size:18px;flex:1">'+esc(m.name)+'</b>'+(ok?'<span class="pill done">✓ Done</span>':'')+'</div>'+
+      '<table style="margin:8px 0;width:100%"><tbody>'+(m.ingredients||[]).map(i=>'<tr><td style="font-size:16px">'+esc(i.name)+'</td><td class="n" style="font-size:18px"><b>'+fmtNum(i.qty)+' '+esc(i.unit||'')+'</b></td></tr>').join('')+'</tbody></table>'+
+      (m.instr?'<div style="font-weight:700;margin-bottom:8px">'+esc(m.instr)+'</div>':'')+
+      '<div class="row" style="gap:6px;flex-wrap:wrap">'+tr.map(t=>{const c=tcol(t.temp);return '<button data-tt="'+m.id+'|'+t.tray+'" title="Measure this tray again" style="background:'+c.bg+';color:'+c.fg+';border:0;border-radius:10px;padding:8px 12px;font-weight:800">Tray '+t.tray+' · '+fmtNum(t.temp)+' °C</button>'}).join('')+'</div>'+
+      (bad.length?'<div style="color:#DC2626;font-weight:800;margin-top:6px">Under 75 °C: keep cooking, then tap the red tray to measure again.</div>':'')+
+      (ok?'<div class="small mute" style="margin-top:6px">'+esc(pName(m.done_by)||'')+' '+hm(m.done_at)+(admin?' · <button class="sm ghost" data-mreopen="'+m.id+'">Reopen</button>':'')+'</div>':
+       '<div class="row" style="gap:8px;margin-top:10px"><button data-tt="'+m.id+'|'+next+'" style="flex:1;min-height:58px;font-size:18px;background:#111827;color:#fff;border:0;border-radius:12px">🌡 Tray '+next+' temperature</button>'+(tr.length&&!bad.length?'<button class="go" data-mdone="'+m.id+'" style="flex:1;min-height:58px;font-size:18px">✓ All trays done</button>':'')+'</div>')+'</div>'}
+  // ---- admin: paste the plan
+  if(admin)h+='<h2 style="margin-top:30px">Paste the plan for '+esc(dayLabel(date))+'</h2><p class="small mute" style="margin-top:0">Copy from Excel and paste. Night plan columns: <b>Time · Ingredient · Quantity · Instructions</b> (rows without quantity = yellow title rows). Mixes: the title row “C – Dish name”, then ingredient + quantity rows, then the instruction row. Pasting replaces that part of the plan.</p>'+
+    '<div class="form" style="grid-template-columns:1fr 1fr;gap:12px"><label>Night plan<textarea id="ck_pl" data-keep rows="8" placeholder="00:15-01:00\tMakhani Sauce\t64kg\tDefrost"></textarea><button id="ck_pl_go" style="margin-top:6px">Replace night plan</button></label>'+
+    '<label>Cooking mixes<textarea id="ck_mx" data-keep rows="8" placeholder="F – Chicken in mushroom sauce\nMushroom Sauce\t22.95 kg\nMix everything together and cook at 180C until it reaches 80C."></textarea><button id="ck_mx_go" style="margin-top:6px">Replace mixes</button></label></div><div id="ck_prev"></div>';
+  h+='</div>';
+  const keep={pl:$('#ck_pl')?.value,mx:$('#ck_mx')?.value,y:window.scrollY};
+  main().innerHTML=h;if(keep.pl&&$('#ck_pl'))$('#ck_pl').value=keep.pl;if(keep.mx&&$('#ck_mx'))$('#ck_mx').value=keep.mx;window.scrollTo(0,keep.y);paintSync();
+  // ---- actions
+  main().querySelectorAll('[data-ckd]').forEach(b=>b.onclick=()=>go(base+b.dataset.ckd));
+  if($('#ck_home'))$('#ck_home').onclick=()=>go('#/');
+  main().querySelectorAll('[data-ln]').forEach(b=>b.onclick=()=>{const l=d.lines.find(x=>x.id===b.dataset.ln);if(!l)return;
+    if(l.status==='done'){act({t:'line',id:l.id,p:{status:'todo',done_qty:null,done_by:null,done_at:null}});return}
+    act({t:'line',id:l.id,p:{status:'done',done_qty:null,done_by:me,done_at:new Date().toISOString()}});
+    toast('✓ '+l.item,()=>act({t:'line',id:l.id,p:{status:'todo',done_qty:null,done_by:null,done_at:null}}))});
+  main().querySelectorAll('[data-lq]').forEach(b=>b.onclick=()=>qtyDialog(d.lines.find(x=>x.id===b.dataset.lq)));
+  main().querySelectorAll('[data-tt]').forEach(b=>b.onclick=()=>{const [id,tray]=b.dataset.tt.split('|');tempDialog(d.mixes.find(x=>x.id===id),+tray)});
+  main().querySelectorAll('[data-mdone]').forEach(b=>b.onclick=()=>{const m=d.mixes.find(x=>x.id===b.dataset.mdone);act({t:'mix',id:m.id,p:{status:'done',done_by:me,done_at:new Date().toISOString()}});toast('✓ '+m.letter+' – '+m.name)});
+  main().querySelectorAll('[data-mreopen]').forEach(b=>b.onclick=()=>act({t:'mix',id:b.dataset.mreopen,p:{status:'todo',done_by:null,done_at:null}}));
+  if(!admin)return;
+  main().querySelectorAll('[data-lc]').forEach(s=>s.onchange=async()=>{const l=d.lines.find(x=>x.id===s.dataset.lc);l.cat=s.value;draw();
+    try{await DB.cookUpdLine(l.id,{cat:s.value});await DB.cookSetCat(key(l.item),s.value);d.cats[key(l.item)]=s.value;toast('Colour saved – '+l.item+' will get it next time too.')}catch(e){err(e)}});
+  const prev=(kind)=>{const t=$(kind==='lines'?'#ck_pl':'#ck_mx').value;const rows=kind==='lines'?parsePlan(t,d.cats):parseMixes(t);
+    $('#ck_prev').innerHTML=rows.length?'<div class="card" style="margin-top:10px">Will '+(kind==='lines'?'create <b>'+rows.filter(r=>r.kind==='line').length+' ingredients</b> in <b>'+new Set(rows.map(r=>r.slot)).size+' time slots</b>':'create <b>'+rows.length+' mixes</b>: '+rows.map(m=>esc(m.letter)).join(', '))+'.</div>':'';return rows};
+  $('#ck_pl').oninput=()=>prev('lines');$('#ck_mx').oninput=()=>prev('mixes');
+  const save=async(kind,btn)=>{const rows=prev(kind);if(!rows.length)return toast('Nothing recognised – check the columns.');
+    const started=kind==='lines'?d.lines.some(l=>l.status==='done'):d.mixes.some(m=>m.status==='done'||d.temps.some(t=>t.mix_id===m.id));
+    if(started&&!btn.dataset.sure){btn.dataset.sure=1;btn.textContent='Ticks already made – tap again to replace';return}
+    btn.disabled=true;try{await DB.cookReplace(date,kind==='lines'?rows:[],kind==='mixes'?rows:[],kind);$(kind==='lines'?'#ck_pl':'#ck_mx').value='';$('#ck_prev').innerHTML='';toast(kind==='lines'?'Night plan saved.':'Mixes saved.');load(date)}catch(e){err(e);btn.disabled=false}};
+  $('#ck_pl_go').onclick=e=>save('lines',e.target);$('#ck_mx_go').onclick=e=>save('mixes',e.target)}
+
+/* ---------- dialogs: big buttons, few taps ---------- */
+function qtyDialog(l){if(!l)return;const dlg=$('#dlg');let v=+l.qty;const step=v>=20?1:v>=5?0.5:v>=1?0.1:1;
+  dlg.innerHTML='<form class="in" method="dialog"><h2 style="margin-top:0">'+esc(l.item)+'</h2><p class="mute" style="margin-top:0">Planned '+fmtNum(l.qty)+' '+esc(l.unit)+'. How much did you bring?</p>'+
+    '<div class="row" style="gap:8px;align-items:center"><button type="button" id="qm" style="width:70px;min-height:64px;font-size:28px">−</button><input id="qv" type="number" inputmode="decimal" step="any" value="'+fmtNum(v)+'" style="flex:1;font-size:28px;text-align:center;min-height:64px"><button type="button" id="qp" style="width:70px;min-height:64px;font-size:28px">+</button></div><p class="mute" style="text-align:center">'+esc(l.unit)+'</p>'+
+    '<div class="row" style="margin-top:8px"><button class="go" value="ok" style="flex:1;min-height:58px;font-size:18px">✓ Save</button><button value="cancel" formnovalidate style="min-height:58px">Cancel</button></div></form>';
+  const r=x=>Math.round(x*100)/100;dlg.querySelector('#qm').onclick=()=>{const i=dlg.querySelector('#qv');i.value=r(Math.max(0,(parseFloat(i.value)||0)-step))};dlg.querySelector('#qp').onclick=()=>{const i=dlg.querySelector('#qv');i.value=r((parseFloat(i.value)||0)+step)};
+  dlg.onclose=()=>{if(dlg.returnValue!=='ok')return;const q=parseFloat(String(dlg.querySelector('#qv').value).replace(',','.'));if(!(q>=0))return;
+    act({t:'line',id:l.id,p:{status:'done',done_qty:q,done_by:st.me.id,done_at:new Date().toISOString()}});toast('✓ '+l.item+' – '+fmtNum(q)+' '+l.unit)};
+  dlg.returnValue='';dlg.showModal();setTimeout(()=>dlg.querySelector('#qv').select(),50)}
+function tempDialog(m,tray){if(!m)return;const dlg=$('#dlg');
+  dlg.innerHTML='<form class="in" method="dialog"><h2 style="margin-top:0">'+esc(m.letter)+' – Tray '+tray+'</h2><p class="mute" style="margin-top:0">'+esc(m.name)+'. Core temperature:</p>'+
+    '<div class="row" style="gap:8px;align-items:center"><input id="tv" type="number" inputmode="decimal" step="0.1" min="0" max="150" placeholder="°C" style="flex:1;font-size:34px;text-align:center;min-height:72px"><b style="font-size:26px">°C</b></div><p id="tmsg" style="font-weight:800;min-height:22px;text-align:center"></p>'+
+    '<div class="row"><button class="go" value="ok" style="flex:1;min-height:58px;font-size:18px">Save</button><button value="cancel" formnovalidate style="min-height:58px">Cancel</button></div></form>';
+  const i=dlg.querySelector('#tv'),msg=dlg.querySelector('#tmsg');
+  i.oninput=()=>{const v=parseFloat(String(i.value).replace(',','.'));if(!(v>=0)){msg.textContent='';return}const c=tcol(v);msg.style.color=c.bg;msg.textContent=v<75?'Under 75 °C – keep cooking':v<80?'OK – ideally 80 °C':'Perfect'};
+  dlg.onclose=()=>{if(dlg.returnValue!=='ok')return;const v=parseFloat(String(i.value).replace(',','.'));if(!(v>=0&&v<=150))return toast('Write the temperature.');
+    act({t:'temp',r:{id:uuid(),mix_id:m.id,tray,temp:v,by_id:st.me.id,at:new Date().toISOString()}});
+    toast(v<75?'🔴 Tray '+tray+': '+fmtNum(v)+' °C – keep cooking and measure again':'🟢 Tray '+tray+': '+fmtNum(v)+' °C')};
+  dlg.returnValue='';dlg.showModal();setTimeout(()=>i.focus(),50)}
+
+/* ---------- manager alert on the admin screen ---------- */
+async function alertInto(el){if(!el||!isAdmin())return;const date=planDate();let d=null;
+  try{d=await DB.cookDay(date)}catch(e){return}const now=Date.now(),late=missing(d,date,now);
+  const lowMix=d.mixes.filter(m=>lastTemps(d.temps,m.id).some(t=>t.temp<75)&&m.status!=='done');const openMix=now>endMs(date,MIX_END)?d.mixes.filter(m=>m.status!=='done'):[];
+  if(!late.length&&!lowMix.length&&!openMix.length){el.innerHTML='';return}
+  el.innerHTML='<div class="card alert"><h3>🔥 Cooking – night to '+esc(dayLabel(date))+'</h3>'+(late.length?'<div><b>'+late.length+' not brought / done in time:</b> '+late.map(l=>esc(l.item)).join(', ')+'</div>':'')+(openMix.length?'<div style="margin-top:4px"><b>Not finished by '+MIX_END+':</b> '+openMix.map(m=>esc(m.letter+' – '+m.name)).join(', ')+'</div>':'')+(lowMix.length?'<div style="margin-top:4px"><b>Under 75 °C:</b> '+lowMix.map(m=>esc(m.letter+' – '+m.name)).join(', ')+'</div>':'')+
+    '<div style="margin-top:8px"><a class="pill late" href="#/admin/cooking/'+date+'" style="text-decoration:none;padding:8px 14px">Open cooking ›</a></div></div>'}
+
+window.PrepCooking={render,alertInto,parsePlan,parseMixes,planDate,flush};
+flush();
+})();

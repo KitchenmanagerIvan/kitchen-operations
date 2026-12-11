@@ -44,6 +44,16 @@ window.PrepDB={
   async dressingAliases(){const r=await sb.from('dressing_alias').select('alias,into_name');if(r.error)return {};const m={};for(const x of r.data)m[x.alias]=x.into_name;return m},
   async mergeDressing(from,into){chk(await sb.rpc('merge_dressing',{p_from:from,p_into:into}))},
   async replaceUsed(date,rows){const names=rows.map(r=>r.name);if(names.length)chk(await sb.from('dressing_moves').delete().eq('kind','used').eq('date',date).in('name',names));if(rows.length)chk(await sb.from('dressing_moves').insert(rows))},
+  // ---- cooking (night plan + mixes) ----
+  async cookDay(date){const [lines,mixes,cats]=await Promise.all([sb.from('cook_lines').select('*').eq('date',date).order('sort'),sb.from('cook_mixes').select('*').eq('date',date).order('sort'),sb.from('cook_cats').select('*')]);
+    const L=chk(lines),M=chk(mixes),ids=M.map(m=>m.id);const T=ids.length?chk(await sb.from('cook_temps').select('*').in('mix_id',ids).order('at')):[];
+    const c={};for(const x of chk(cats))c[x.name]=x.cat;return {lines:L.map(l=>(l.qty=l.qty==null?null:+l.qty,l.done_qty=l.done_qty==null?null:+l.done_qty,l)),mixes:M,temps:T.map(t=>(t.temp=+t.temp,t)),cats:c}},
+  async cookReplace(date,lines,mixes,what){if(what!=='mixes'){chk(await sb.from('cook_lines').delete().eq('date',date));if(lines.length)chk(await sb.from('cook_lines').insert(lines.map(l=>({...l,date}))))}
+    if(what!=='lines'){chk(await sb.from('cook_mixes').delete().eq('date',date));if(mixes.length)chk(await sb.from('cook_mixes').insert(mixes.map(m=>({...m,date}))))}},
+  async cookUpdLine(id,p){chk(await sb.from('cook_lines').update(p).eq('id',id))},
+  async cookUpdMix(id,p){chk(await sb.from('cook_mixes').update(p).eq('id',id))},
+  async cookAddTemp(r){chk(await sb.from('cook_temps').upsert(r,{onConflict:'id',ignoreDuplicates:true}))},
+  async cookSetCat(name,cat){chk(await sb.from('cook_cats').upsert({name,cat}))},
   async recipes(){return chk(await sb.from('catering_recipes').select('*').is('deleted_at',null).order('name'))},
   async saveRecipe(r){const x=Object.assign({},r,{updated_at:new Date().toISOString()});if(x.id){const id=x.id;delete x.id;delete x.created_at;delete x.created_by;return chk(await sb.from('catering_recipes').update(x).eq('id',id).select().single())}delete x.id;return chk(await sb.from('catering_recipes').insert(x).select().single())},
   async deleteRecipe(id){chk(await sb.from('catering_recipes').update({deleted_at:new Date().toISOString()}).eq('id',id))},

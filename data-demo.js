@@ -95,6 +95,16 @@ window.PrepDB={
   async dressingAliases(){return clone(S.alias||{})},
   async mergeDressing(f,i){f=dK(f);i=dK(i);S.alias=S.alias||{};S.alias[f]=i;for(const k in S.alias)if(S.alias[k]===f)S.alias[k]=i;const lab=([...S.moves].reverse().find(m=>m.name===i)||{}).label;for(const m of S.moves)if(m.name===f){m.name=i;if(lab)m.label=lab}emit()},
   async replaceUsed(date,rows){const n=rows.map(r=>r.name);S.moves=S.moves.filter(m=>!(m.kind==='used'&&m.date===date&&n.includes(m.name)));return this.addMoves(rows)},
+  // ---- cooking (demo) ----
+  async cookDay(date){const c=S.cook=S.cook||{lines:[],mixes:[],temps:[],cats:{}};const M=c.mixes.filter(m=>m.date===date).sort((a,b)=>a.sort-b.sort);const ids=M.map(m=>m.id);
+    return clone({lines:c.lines.filter(l=>l.date===date).sort((a,b)=>a.sort-b.sort),mixes:M,temps:c.temps.filter(t=>ids.includes(t.mix_id)),cats:c.cats})},
+  async cookReplace(date,lines,mixes,what){const c=S.cook=S.cook||{lines:[],mixes:[],temps:[],cats:{}};
+    if(what!=='mixes'){c.lines=c.lines.filter(l=>l.date!==date).concat(lines.map(l=>({id:uid(),status:'todo',done_qty:null,done_by:null,done_at:null,...l,date})))}
+    if(what!=='lines'){c.mixes=c.mixes.filter(m=>m.date!==date).concat(mixes.map(m=>({id:uid(),status:'todo',done_by:null,done_at:null,...m,date})))}emit()},
+  async cookUpdLine(id,p){const l=(S.cook.lines||[]).find(x=>x.id===id);if(l)Object.assign(l,p);emit()},
+  async cookUpdMix(id,p){const m=(S.cook.mixes||[]).find(x=>x.id===id);if(!m)return;if(p.status==='done'&&me&&!me.is_admin){const last={};for(const t of S.cook.temps.filter(t=>t.mix_id===id))last[t.tray]=t.temp;const v=Object.values(last);if(!v.length)throw new Error('Measure the temperature of every tray first');if(v.some(x=>x<75))throw new Error('A tray is under 75 °C – keep cooking and measure again')}Object.assign(m,p);emit()},
+  async cookAddTemp(r){if(!S.cook.temps.some(t=>t.id===r.id))S.cook.temps.push({by_id:me&&me.id,at:new Date().toISOString(),...r});emit()},
+  async cookSetCat(name,cat){S.cook.cats[name]=cat;emit()},
   async recipes(){return clone((S.recipes||[]).filter(r=>!r.deleted_at)).sort((a,b)=>a.name.localeCompare(b.name))},
   async saveRecipe(r){S.recipes=S.recipes||[];if(r.id){const i=S.recipes.findIndex(x=>x.id===r.id);S.recipes[i]=Object.assign(S.recipes[i],r)}else{r=Object.assign({id:uid(),created_at:new Date().toISOString(),deleted_at:null},r);S.recipes.push(r)}emit();return clone(S.recipes.find(x=>x.id===r.id))},
   async deleteRecipe(id){const r=S.recipes.find(x=>x.id===id);if(r)r.deleted_at=new Date().toISOString();emit()},
