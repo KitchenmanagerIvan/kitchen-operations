@@ -3,7 +3,9 @@
 // Own file on purpose: if anything here fails, the prep part of the app keeps working.
 (function(){
 const K=window.PrepCore;if(!K)return;
-const {DB,esc,fmtNum,dayLabel,addDays,today,go,toast,err,isAdmin,activePeople,main,$,compress}=K;
+const {DB,esc,fmtNum,dayLabel,addDays,today,go,toast,err,isAdmin,main,$,compress}=K;
+// the team list is not loaded yet when the app is opened straight on a catering page → load it here
+async function team(){if(!K.st.people||!K.st.people.length){try{K.st.people=await DB.profiles()}catch(e){}}return (K.st.people||[]).filter(p=>p.active).sort((a,b)=>(a.name||'').localeCompare(b.name||''))}
 const ALLERGENS=['Gluten','Crustaceans','Egg','Fish','Peanuts','Soy','Milk or lactose','Nuts','Celery','Mustard','Sesame','Sulphites','Lupin','Molluscs'];
 const UNIT=/^(kg|g|gr|ml|l|cl|pcs|pc|stk|st|x)$/i;
 const num=v=>{const n=parseFloat(String(v??'').replace(',','.'));return isNaN(n)?0:n};
@@ -79,7 +81,7 @@ async function renderList(admin){admin=admin&&isAdmin();main().innerHTML='<div c
 async function assignTasks(e){const dlg=$('#dlg');let ts=[];
   try{ts=(await DB.tasks(e.date)).filter(t=>t.area==='catering'&&String(t.note||'').startsWith('Catering: '+e.company))}catch(x){return err(x)}
   if(!ts.length){toast('No prep tasks for this catering yet – tap 📋 Prep tasks first.');return}
-  const ppl=activePeople(),opt=sel=>'<option value="">Not assigned</option>'+ppl.map(p=>'<option value="'+p.id+'"'+(p.id===sel?' selected':'')+'>'+esc(p.name)+'</option>').join('');
+  const ppl=await team(),opt=sel=>'<option value="">Not assigned</option>'+ppl.map(p=>'<option value="'+p.id+'"'+(p.id===sel?' selected':'')+'>'+esc(p.name)+'</option>').join('');
   dlg.innerHTML='<form class="in" method="dialog" style="max-height:85vh;overflow:auto"><h2>Assign · '+esc(e.company)+'</h2><p class="mute small" style="margin-top:0">'+ts.length+' tasks · ready by '+esc(when(e))+'. Each person sees them in their <b>Catering</b> tab.</p>'+
    '<div class="row"><select id="as_all" style="flex:1">'+opt('')+'</select><button type="button" id="as_apply">Give all to this person</button></div>'+
    '<table style="margin-top:10px"><tbody>'+ts.map(t=>'<tr><td>'+esc(t.item.replace(' ('+e.company+')',''))+'<br><span class="small mute">'+(t.action==='task'?'':fmtNum(t.qty)+' '+esc(t.unit||''))+(t.status!=='todo'?' · '+esc(t.status):'')+'</span></td><td><select data-at="'+t.id+'"'+(t.status!=='todo'?' disabled title="Already started"':'')+'>'+opt(t.assignee||t.worker||'')+'</select></td></tr>').join('')+'</tbody></table>'+
@@ -116,13 +118,13 @@ async function renderEvent(id){main().innerHTML='<div class="band"><p class="mut
     try{await DB.saveEvent({id:id==='new'?undefined:id,company:ev.company.trim(),date:ev.date,ready_time:ev.ready_time,offer:ev.offer,offer_name:ev.offer_name,note:ev.note.trim()},items);ev=null;toast('Catering saved.');go('#/admin/catering')}catch(e){err(e)}}}
 
 /* ---------- catering → prep tasks (shown in the person's "Catering" section) ---------- */
-function makeTasks(e,R){const dlg=$('#dlg'),items=(e.items||[]).filter(i=>R(i.recipe_id));
-  const max=activePeople().find(p=>/^max\b/i.test(p.name||''));
+async function makeTasks(e,R){const dlg=$('#dlg'),items=(e.items||[]).filter(i=>R(i.recipe_id));const people=await team();
+  const max=people.find(p=>/^max\b/i.test(p.name||''));
   // same ingredient in several dishes → one task with the total
   const tot={};for(const it of items){const x=R(it.recipe_id);for(const g of x.ingredients||[]){const k=g.name.trim().toLowerCase()+'|'+(g.unit||'g');(tot[k]=tot[k]||{name:g.name.trim(),unit:g.unit||'g',q:0}).q+=num(g.gross||g.net)*it.portions}}
   const ing=Object.values(tot);
   dlg.innerHTML='<form class="in" method="dialog"><h2>Prep for '+esc(e.company)+'</h2><p class="mute small" style="margin-top:0">Ready by <b>'+esc(when(e))+'</b>. Same ingredient in several dishes = one task with the total. Tasks go to the person’s <b>Catering</b> section.</p>'+
-   '<label>Person<select id="mk_p"><option value="">Anyone</option>'+activePeople().map(p=>'<option value="'+p.id+'"'+(max&&p.id===max.id?' selected':'')+'>'+esc(p.name)+'</option>').join('')+'</select></label>'+
+   '<label>Person<select id="mk_p"><option value="">Anyone</option>'+people.map(p=>'<option value="'+p.id+'"'+(max&&p.id===max.id?' selected':'')+'>'+esc(p.name)+'</option>').join('')+'</select></label>'+
    '<label class="chk" style="margin-top:10px"><input type="checkbox" id="mk_i" checked> Ingredient prep ('+ing.length+' tasks)</label><label class="chk"><input type="checkbox" id="mk_a" checked> Assembly ('+items.length+' tasks)</label>'+
    '<div class="row" style="margin-top:16px"><button class="pri" value="ok">Create tasks</button><button value="cancel" formnovalidate>Cancel</button></div></form>';
   dlg.onclose=async()=>{if(dlg.returnValue!=='ok')return;const who=$('#mk_p').value||null;let base=0;

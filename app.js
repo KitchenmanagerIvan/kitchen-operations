@@ -642,7 +642,9 @@ addEventListener('online',()=>{net();if(st.loadedDay)refresh()});addEventListene
   render();
   if('serviceWorker' in navigator&&location.protocol==='https:'&&DB.mode==='live')navigator.serviceWorker.register('sw.js').catch(()=>{});
 })();
-function catering(r){if(!(C.FEATURES&&C.FEATURES.catering)||!window.PrepCatering){main().innerHTML='<div class="band"><div class="empty">Catering is not available. Refresh the app.</div></div>';return}
+function catering(r,tries){if(!(C.FEATURES&&C.FEATURES.catering)){main().innerHTML='<div class="band"><div class="empty">Catering is switched off.</div></div>';return}
+  if(!window.PrepCatering){if((tries||0)<40){main().innerHTML='<div class="band"><p class="mute">Loading catering…</p></div>';setTimeout(()=>{if(location.hash.includes('catering')||location.hash.includes('recipe')||location.hash.includes('cevent')||location.hash.startsWith('#/print'))catering(route(),(tries||0)+1)},250);return}
+    main().innerHTML='<div class="band"><div class="empty">Catering could not load. Check the internet and refresh.</div></div>';return}
   try{return window.PrepCatering.render(r)}catch(e){console.error(e);main().innerHTML='<div class="band"><div class="empty">Catering could not open: '+esc(e.message)+'</div></div>'}}
 window.PrepApp={state:st,parseLine};
 window.PrepCore={st,DB,C,U,esc,fmtNum,hm,dayLabel,addDays,today,go,render,refresh,toast,err,banner,isAdmin,activePeople,pName,main,$,compress,act,ACT};
