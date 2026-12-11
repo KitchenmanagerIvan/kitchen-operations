@@ -1,0 +1,5 @@
+-- 12 · Two more task types: Clean and Vacuum. Safe to run again.
+alter table public.tasks     drop constraint if exists tasks_action_check;
+alter table public.tasks     add  constraint tasks_action_check     check (action in ('cut','cook','dressing','pcs','task','tray','assemble','clean','vacuum'));
+alter table public.recurring drop constraint if exists recurring_action_check;
+alter table public.recurring add  constraint recurring_action_check check (action in ('cut','cook','dressing','pcs','task','tray','assemble','clean','vacuum'));

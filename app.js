@@ -230,7 +230,7 @@ async function finishTask(t,qty,partner){const prev={status:t.status,segments:t.
   const ms=seg.reduce((a,s)=>a+(s.e-s.s),0);st.finishing=null;
   await upd(t.id,{status:'done',segments:seg,finished_at:new Date(now).toISOString(),started_at:t.started_at||new Date(seg[0].s).toISOString(),minutes:Math.round(ms/600)/100,done_qty:qty,worker:t.worker||st.me.id,partner:partner,partner_status:partner?'pending':null});
   toast('Done: '+t.item,()=>upd(t.id,prev));
-  if(act(t)==='dressing'&&DB.mode==='live'&&C.NOTION_SYNC)setTimeout(()=>{const x=st.tasks.find(y=>y.id===t.id);if(!x||x.status==='done')DB.syncNotion().then(r=>{if(!r.ok)console.warn('Notion',r.msg)})},(C.UNDO_SECONDS+2)*1000)}
+}
 
 /* ---------------- task detail: note + photos ---------------- */
 function renderTask(id){const t=st.tasks.find(x=>x.id===id);if(!t){main().innerHTML='<div class="band"><div class="empty">Loading…</div></div>';return}
@@ -374,10 +374,9 @@ function renderBoard(){const d=st.day,ar=st.boardArea||'all',ts=ar==='all'?st.ta
 
 function dressBlock(){const ds=st.tasks.filter(t=>act(t)==='dressing');if(!ds.length)return'';
   const made=ds.filter(t=>t.status==='done').reduce((a,t)=>a+(+t.done_qty||0),0),min=ds.reduce((a,t)=>a+(+t.qty||0),0);
-  return '<h2>Dressings <span class="small mute">'+fmtNum(made)+' cups filled · min '+fmtNum(min)+'</span></h2><div class="scroll"><table class="stack"><thead><tr><th>Dressing</th><th class="n">Min cups</th><th class="n">Cups filled</th><th>Status</th>'+(C.NOTION_SYNC?'<th>Notion stock</th>':'')+'</tr></thead><tbody>'+
-  ds.map(t=>{const d=t.status==='done',q=+t.done_qty||0;return '<tr><td data-l="Dressing"><b>'+esc(t.item)+'</b></td><td data-l="Min cups" class="n">'+fmtNum(t.qty)+'</td><td data-l="Cups filled" class="n">'+(d?'<b>'+fmtNum(q)+'</b>'+(q<+t.qty?' <span class="pill paused">below min</span>':''):'')+'</td><td data-l="Status"><span class="pill '+t.status+'">'+({todo:'Not started',doing:'In progress',paused:'Paused',done:'Done'})[t.status]+'</span></td>'+(C.NOTION_SYNC?'<td data-l="Notion" class="small">'+(t.synced?'<span class="pill done">'+esc(t.notion_date||'')+' added ✓</span>':t.sync_error?'<span class="pill paused">'+esc(t.sync_error)+'</span>':d?'Waiting to send':'<span class="mute">–</span>')+'</td>':'')+'</tr>'}).join('')+'</tbody></table></div>'+
-  (C.NOTION_SYNC?'':'<div class="row" style="margin-top:10px"><a href="#/admin/dressings" class="pill" style="text-decoration:none;padding:8px 14px">Dressing stock ›</a><span class="small mute">Cups filled go into the stock automatically.</span></div>')+
-  (C.NOTION_SYNC?'<div class="row" style="margin-top:10px"><button id="syncBtn">Send dressings to Notion now</button><span class="small mute">Cups filled go to “Produced (actual)” in the Dressing Stock Log, on the next working day’s row.</span></div>':'')}
+  return '<h2>Dressings <span class="small mute">'+fmtNum(made)+' cups filled · min '+fmtNum(min)+'</span></h2><div class="scroll"><table class="stack"><thead><tr><th>Dressing</th><th class="n">Min cups</th><th class="n">Cups filled</th><th>Status</th>'+''+'</tr></thead><tbody>'+
+  ds.map(t=>{const d=t.status==='done',q=+t.done_qty||0;return '<tr><td data-l="Dressing"><b>'+esc(t.item)+'</b></td><td data-l="Min cups" class="n">'+fmtNum(t.qty)+'</td><td data-l="Cups filled" class="n">'+(d?'<b>'+fmtNum(q)+'</b>'+(q<+t.qty?' <span class="pill paused">below min</span>':''):'')+'</td><td data-l="Status"><span class="pill '+t.status+'">'+({todo:'Not started',doing:'In progress',paused:'Paused',done:'Done'})[t.status]+'</span></td>'+''+'</tr>'}).join('')+'</tbody></table></div>'+
+  '<div class="row" style="margin-top:10px"><a href="#/admin/dressings" class="pill" style="text-decoration:none;padding:8px 14px">Dressing stock ›</a><span class="small mute">Cups filled go into the stock automatically.</span></div>'}
 
 function bindBoard(){const m=main();m.querySelectorAll('[data-area]').forEach(b=>b.onclick=()=>{st.boardArea=b.dataset.area;render()});if($('#carryBtn'))$('#carryBtn').onclick=moveUnfinished;bindHelp();bindPush();
   m.querySelectorAll('[data-aday]').forEach(b=>b.onclick=()=>go('#/admin/day/'+b.dataset.aday));
@@ -402,7 +401,7 @@ function bindBoard(){const m=main();m.querySelectorAll('[data-area]').forEach(b=
     tr.addEventListener('dragend',()=>{tr.classList.remove('dragging');m.querySelectorAll('tr.over').forEach(x=>x.classList.remove('over'))});
     tr.addEventListener('dragover',e=>{if(!drag)return;e.preventDefault();m.querySelectorAll('tr.over').forEach(x=>x.classList.remove('over'));tr.classList.add('over')});
     tr.addEventListener('drop',e=>{e.preventDefault();if(!drag||drag===tr.dataset.row)return;const arr=st.tasks.filter(t=>t.id!==drag);const at=arr.findIndex(t=>t.id===tr.dataset.row);arr.splice(at,0,st.tasks.find(t=>t.id===drag));drag=null;reorder(arr)})});
-  if($('#syncBtn'))$('#syncBtn').onclick=async()=>{$('#syncBtn').disabled=true;const r=await DB.syncNotion(true);if(r.msg)toast(r.msg);if(!r.ok)banner(r.msg,'warn');await refresh()};
+
   $('#addBtn').onclick=addPaste;$('#paste').addEventListener('input',()=>{st.addMsg=''})}
 
 async function reorder(arr){const ch=[];arr.forEach((t,i)=>{if(t.sort!==i+1){ch.push([t.id,i+1]);t.sort=i+1}});st.tasks=arr;render();

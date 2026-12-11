@@ -69,11 +69,18 @@ const isNet=e=>!navigator.onLine||/fetch|network|load failed|timeout|offline|int
 let flushing=false;
 async function flush(){if(flushing||!getQ().length)return paintSync();flushing=true;let sentAny=false;
   try{while(getQ().length){const op=getQ()[0];
-      try{if(op.t==='line')await DB.cookUpdLine(op.id,op.p);else if(op.t==='mix')await DB.cookUpdMix(op.id,op.p);else if(op.t==='temp')await DB.cookAddTemp(op.r);sentAny=true}
+      try{if(op.t==='line')await DB.cookUpdLine(op.id,op.p);else if(op.t==='mix')await DB.cookUpdMix(op.id,op.p);else if(op.t==='temp'){await DB.cookAddTemp(op.r);if(op.r.temp<75&&DB.notify)DB.notify({kind:'cook_temp',temp_id:op.r.id}).catch(()=>{})}sentAny=true}
       catch(e){if(isNet(e))break;toast('Not saved: '+(e.message||e));sentAny=true}
       const a=getQ();a.shift();setQ(a)}}
   finally{flushing=false;paintSync();if(sentAny&&!getQ().length&&onCookPage()&&navigator.onLine)load(cur.date,true)}}
-window.addEventListener('online',()=>flush());setInterval(()=>{if(navigator.onLine)flush()},15000);
+window.addEventListener('online',()=>flush());
+// tell the manager's phone when a time slot is over with things not ticked (sent once, from the cook's phone)
+setInterval(()=>{try{if(!cur.data||!onCookPage()||!navigator.onLine||isAdmin()||!DB.notify)return;const now=Date.now(),date=cur.date;if(date!==planDate())return;
+  const sent=k=>{const key='ko.cookmiss.'+date+'.'+k;if(localStorage.getItem(key))return true;localStorage.setItem(key,'1');return false};
+  const slots=[...new Set(cur.data.lines.map(l=>l.slot))];
+  for(const sl of slots){const ls=cur.data.lines.filter(l=>l.slot===sl),e=endMs(date,(ls[0]||{}).slot_end);if(!e||now<e+5*60e3||now>e+4*3600e3)continue;
+    if(ls.some(l=>l.status!=='done')&&!sent(sl))DB.notify({kind:'cook_missing',date,slot:sl}).catch(()=>{})}
+  const me=endMs(date,MIX_END);if(now>me+5*60e3&&now<me+4*3600e3&&cur.data.mixes.some(m=>m.status!=='done')&&!sent('mixes'))DB.notify({kind:'cook_missing',date,mixes:true}).catch(()=>{})}catch(e){}},60000);setInterval(()=>{if(navigator.onLine)flush()},15000);
 function paintSync(){const el=$('#ck_sync');if(!el)return;const n=getQ().length;
   el.innerHTML=!navigator.onLine?'<div class="card" style="background:#1f2937;color:#fff;margin:8px 0">📶 <b>No internet</b> – keep working. '+(n?n+' change'+(n>1?'s':'')+' saved on this phone, ':'')+'they are sent when the internet is back.</div>'
     :n?'<div class="card" style="margin:8px 0">⏳ Sending '+n+' change'+(n>1?'s':'')+'…</div>':''}
@@ -89,7 +96,7 @@ async function load(date,silent){let d=null;
   try{d=await DB.cookDay(date);try{localStorage.setItem(CK(date),JSON.stringify(d))}catch(e){}}
   catch(e){try{d=JSON.parse(localStorage.getItem(CK(date))||'null')}catch(x){}if(!d){if(!silent)main().innerHTML='<div class="band"><div class="empty">'+(isNet(e)?'No internet and this night’s plan is not saved on this phone yet. Open the Cooking page once with internet.':'Could not load cooking: '+esc(e.message)+(isAdmin()?'. Did you run 13_cooking.sql in Supabase?':''))+'</div></div>';return}}
   if(cur.date!==date)return;cur.data=applyQ(d);cur.at=Date.now();if(!(silent&&document.querySelector('dialog[open]')))draw()}
-function render(r){const admin=r.name==='admin'&&isAdmin();const day=(admin?r.b:r.a);const date=/^\d{4}-\d{2}-\d{2}$/.test(day||'')?day:planDate();
+function render(r){const admin=r.name==='admin'&&isAdmin();if(admin&&r.b==='week')return weekReport(r.c);const day=(admin?r.b:r.a);const date=/^\d{4}-\d{2}-\d{2}$/.test(day||'')?day:planDate();
   cur={date,admin,data:null,at:0};main().innerHTML='<div class="band"><p class="mute">Loading cooking…</p></div>';
   try{const c=JSON.parse(localStorage.getItem(CK(date))||'null');if(c){cur.data=applyQ(c);draw()}}catch(e){}
   if(admin&&!(st.people&&st.people.length))DB.profiles().then(p=>{st.people=p;if(cur.data)draw()}).catch(()=>{});
@@ -110,7 +117,7 @@ function missing(d,date,now){const late=[];for(const l of d.lines){if(l.status==
 function draw(){const d=cur.data;if(!d)return;const {date,admin}=cur,now=Date.now(),me=st.me&&st.me.id;
   const base=admin?'#/admin/cooking/':'#/cooking/';
   let h='<div class="band"><div class="row between"><h1 style="margin:0">🔥 Cooking</h1>'+(admin?'':'<button id="ck_home">‹ Prep</button>')+'</div>'+
-    '<div class="dayer" style="margin-top:8px"><button data-ckd="'+addDays(date,-1)+'" aria-label="Previous night">‹</button><b>Night to '+esc(dayLabel(date))+'</b><button data-ckd="'+addDays(date,1)+'" aria-label="Next night">›</button></div>'+
+    (admin?'<div class="row" style="margin-top:6px"><button id="ck_week">📊 Week report</button></div>':'')+'<div class="dayer" style="margin-top:8px"><button data-ckd="'+addDays(date,-1)+'" aria-label="Previous night">‹</button><b>Night to '+esc(dayLabel(date))+'</b><button data-ckd="'+addDays(date,1)+'" aria-label="Next night">›</button></div>'+
     (date!==planDate()?'<div class="viewonly row between"><span>Another night.</span><button data-ckd="'+planDate()+'">Back to tonight</button></div>':'')+'<div id="ck_sync"></div>';
   const lines=d.lines,done=lines.filter(l=>l.status==='done').length,late=missing(d,date,now);
   if(late.length)h+='<div class="card alert"><h3>⚠️ '+late.length+' not ticked in time</h3>'+late.map(l=>'<b>'+esc(l.item)+'</b>'+(l.qty!=null?' '+fmtNum(l.qty)+' '+esc(l.unit):'')+' <span class="small">('+esc(l.slot)+')</span>').join(' · ')+'</div>';
@@ -160,7 +167,7 @@ function draw(){const d=cur.data;if(!d)return;const {date,admin}=cur,now=Date.no
   main().innerHTML=h;if(keep.pl&&$('#ck_pl'))$('#ck_pl').value=keep.pl;if(keep.mx&&$('#ck_mx'))$('#ck_mx').value=keep.mx;window.scrollTo(0,keep.y);paintSync();
   // ---- actions
   main().querySelectorAll('[data-ckd]').forEach(b=>b.onclick=()=>go(base+b.dataset.ckd));
-  if($('#ck_home'))$('#ck_home').onclick=()=>go('#/');
+  if($('#ck_home'))$('#ck_home').onclick=()=>go('#/');if($('#ck_week'))$('#ck_week').onclick=()=>go('#/admin/cooking/week/'+date);
   main().querySelectorAll('[data-ln]').forEach(b=>b.onclick=()=>{const l=d.lines.find(x=>x.id===b.dataset.ln);if(!l)return;
     if(l.status==='done'){act({t:'line',id:l.id,p:{status:'todo',done_qty:null,done_by:null,done_at:null}});return}
     act({t:'line',id:l.id,p:{status:'done',done_qty:null,done_by:me,done_at:new Date().toISOString()}});
@@ -251,6 +258,35 @@ async function alertInto(el){if(!el||!isAdmin())return;const date=planDate();let
   if(!late.length&&!lowMix.length&&!openMix.length){el.innerHTML='';return}
   el.innerHTML='<div class="card alert"><h3>🔥 Cooking – night to '+esc(dayLabel(date))+'</h3>'+(late.length?'<div><b>'+late.length+' not brought / done in time:</b> '+late.map(l=>esc(l.item)).join(', ')+'</div>':'')+(openMix.length?'<div style="margin-top:4px"><b>Not finished by '+MIX_END+':</b> '+openMix.map(m=>esc(m.letter+' – '+m.name)).join(', ')+'</div>':'')+(lowMix.length?'<div style="margin-top:4px"><b>Under 75 °C:</b> '+lowMix.map(m=>esc(m.letter+' – '+m.name)).join(', ')+'</div>':'')+
     '<div style="margin-top:8px"><a class="pill late" href="#/admin/cooking/'+date+'" style="text-decoration:none;padding:8px 14px">Open cooking ›</a></div></div>'}
+
+/* ---------- manager: week report (for meetings) ---------- */
+async function weekReport(day){const t=/^\d{4}-\d{2}-\d{2}$/.test(day||'')?day:planDate();const dw=new Date(t+'T12:00:00').getDay(),from=addDays(t,-((dw+6)%7)),to=addDays(from,6);
+  main().innerHTML='<div class="band"><p class="mute">Loading week…</p></div>';let d;try{d=await DB.cookRange(from,to)}catch(e){main().innerHTML='<div class="band"><div class="empty">Could not load: '+esc(e.message)+'</div></div>';return}
+  if(!(st.people&&st.people.length))try{st.people=await DB.profiles()}catch(e){}
+  const nights=[],per={},P=id=>per[id]=per[id]||{ticks:0,late:0,diff:0,trays:0,low:0};
+  for(let i=0;i<7;i++){const dt=addDays(from,i),L=d.lines.filter(l=>l.date===dt&&l.kind!=='header'),M=d.mixes.filter(m=>m.date===dt);if(!L.length&&!M.length)continue;
+    const T=d.temps.filter(x=>M.some(m=>m.id===x.mix_id));const late=L.filter(l=>l.slot_end&&(l.status!=='done'||new Date(l.done_at).getTime()>endMs(dt,l.slot_end)));
+    const diff=L.filter(l=>l.status==='done'&&l.done_qty!=null&&l.qty!=null&&+l.done_qty!==+l.qty);
+    nights.push({dt,items:L.length,done:L.filter(l=>l.status==='done').length,miss:L.filter(l=>l.status!=='done'),late:late.filter(l=>l.status==='done'),diff,mix:M.length,mixDone:M.filter(m=>m.status==='done').length,trays:T.length,low:T.filter(x=>x.temp<75),lastMix:M.filter(m=>m.done_at).map(m=>m.done_at).sort().pop(),M});
+    for(const l of L)if(l.status==='done'&&l.done_by){const p=P(l.done_by);p.ticks++;if(late.includes(l))p.late++;if(diff.includes(l))p.diff++}
+    for(const x of T){const p=P(x.by_id);p.trays++;if(x.temp<75)p.low++}}
+  const pill=(n,c)=>n?'<span class="pill '+c+'">'+n+'</span>':'<span class="mute">0</span>';
+  let h='<div class="band"><p class="small"><a href="#/admin/cooking/'+t+'">‹ Cooking</a></p><h1>📊 Cooking · week report</h1><div class="dayer"><button data-wk="'+addDays(from,-7)+'" aria-label="Previous week">‹</button><b>'+esc(dayLabel(from))+' – '+esc(dayLabel(to))+'</b><button data-wk="'+addDays(from,7)+'" aria-label="Next week">›</button></div>';
+  if(!nights.length)h+='<div class="empty">No cooking plans this week.</div>';
+  else{const sum=k=>nights.reduce((a,n)=>a+(Array.isArray(n[k])?n[k].length:n[k]),0);
+    h+='<div class="row" style="gap:8px;margin:12px 0;flex-wrap:wrap">'+[['Nights',nights.length],['Ingredients ticked',sum('done')+'/'+sum('items')],['Not ticked',sum('miss')],['Ticked late',sum('late')],['Other quantity',sum('diff')],['Trays measured',sum('trays')],['Under 75 °C',sum('low')],['Mixes finished',sum('mixDone')+'/'+sum('mix')]].map(([l,v])=>'<div class="card" style="margin:0;padding:10px 14px;min-width:120px"><div class="small mute">'+l+'</div><b style="font-size:22px">'+v+'</b></div>').join('')+'</div>';
+    h+='<h2>Night by night</h2><div class="scroll"><table class="stack"><thead><tr><th>Night to</th><th class="n">Ticked</th><th>Not ticked</th><th>Late</th><th>Other qty</th><th class="n">Trays</th><th>Under 75 °C</th><th class="n">Mixes</th><th>Last mix</th></tr></thead><tbody>'+
+      nights.map(n=>'<tr><td data-l="Night to"><a href="#/admin/cooking/'+n.dt+'">'+esc(dayLabel(n.dt))+'</a></td><td data-l="Ticked" class="n">'+n.done+'/'+n.items+'</td><td data-l="Not ticked">'+(n.miss.length?'<span class="pill late">'+n.miss.length+'</span> <span class="small">'+n.miss.slice(0,3).map(l=>esc(l.item)).join(', ')+'</span>':'<span class="mute">0</span>')+'</td><td data-l="Late">'+pill(n.late.length,'paused')+'</td>'+
+        '<td data-l="Other qty">'+(n.diff.length?'<span class="small">'+n.diff.slice(0,3).map(l=>esc(l.item)+' '+fmtNum(l.done_qty)+'/'+fmtNum(l.qty)).join(', ')+'</span>':'<span class="mute">0</span>')+'</td><td data-l="Trays" class="n">'+n.trays+'</td>'+
+        '<td data-l="Under 75 °C">'+(n.low.length?'<span class="pill late">'+n.low.length+'</span> <span class="small">'+n.low.slice(0,3).map(x=>{const m=n.M.find(y=>y.id===x.mix_id);return esc((m?m.letter:'')+' '+fmtNum(x.temp)+'°')}).join(', ')+'</span>':'<span class="mute">0</span>')+'</td><td data-l="Mixes" class="n">'+n.mixDone+'/'+n.mix+'</td><td data-l="Last mix">'+(n.lastMix?hm(n.lastMix):'')+'</td></tr>').join('')+'</tbody></table></div>';
+    const ids=Object.keys(per);if(ids.length)h+='<h2>Per person</h2><div class="scroll"><table class="stack"><thead><tr><th>Person</th><th class="n">Ticked</th><th>Late</th><th>Other qty</th><th class="n">Trays measured</th><th>Under 75 °C</th></tr></thead><tbody>'+
+      ids.map(id=>{const p=per[id];return '<tr><td data-l="Person"><b>'+esc(pName(id)||'?')+'</b></td><td data-l="Ticked" class="n">'+p.ticks+'</td><td data-l="Late">'+pill(p.late,'paused')+'</td><td data-l="Other qty">'+pill(p.diff,'paused')+'</td><td data-l="Trays" class="n">'+p.trays+'</td><td data-l="Under 75 °C">'+pill(p.low,'late')+'</td></tr>'}).join('')+'</tbody></table></div>';
+    h+='<p class="small mute">“Under 75 °C” counts every reading under 75 °C, also trays that were cooked more and measured again. “Late” = ticked after the end of its time slot.</p><div class="row"><button id="wk_csv">⬇ CSV</button></div>'}
+  main().innerHTML=h+'</div>';
+  main().querySelectorAll('[data-wk]').forEach(b=>b.onclick=()=>go('#/admin/cooking/week/'+b.dataset.wk));
+  if($('#wk_csv'))$('#wk_csv').onclick=()=>{const q=v=>'"'+String(v==null?'':v).replace(/"/g,'""')+'"';
+    const rows=[['Night to','Ingredients','Ticked','Not ticked','Ticked late','Other quantity','Trays measured','Under 75 °C','Mixes','Mixes finished','Last mix']].concat(nights.map(n=>[n.dt,n.items,n.done,n.miss.map(l=>l.item).join('; '),n.late.length,n.diff.map(l=>l.item+' '+l.done_qty+'/'+l.qty).join('; '),n.trays,n.low.length,n.mix,n.mixDone,n.lastMix?hm(n.lastMix):'']));
+    const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+rows.map(r=>r.map(q).join(',')).join('\n')],{type:'text/csv'}));a.download='cooking-week-'+from+'.csv';document.body.appendChild(a);a.click();a.remove()}}
 
 /* ---------- manager: what is happening in Cooking (on the Prep board) ---------- */
 async function summaryInto(el,date,compact){if(!el)return;let d=null;

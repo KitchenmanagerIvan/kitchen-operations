@@ -53,6 +53,9 @@ window.PrepDB={
   async cookUpdLine(id,p){chk(await sb.from('cook_lines').update(p).eq('id',id))},
   async cookUpdMix(id,p){chk(await sb.from('cook_mixes').update(p).eq('id',id))},
   async cookAddTemp(r){chk(await sb.from('cook_temps').upsert(r,{onConflict:'id',ignoreDuplicates:true}))},
+  async cookRange(from,to){const [L,M]=await Promise.all([sb.from('cook_lines').select('*').gte('date',from).lte('date',to),sb.from('cook_mixes').select('*').gte('date',from).lte('date',to)]);
+    const lines=chk(L),mixes=chk(M),ids=mixes.map(m=>m.id);const temps=ids.length?chk(await sb.from('cook_temps').select('*').in('mix_id',ids)):[];
+    return {lines:lines.map(l=>(l.qty=l.qty==null?null:+l.qty,l.done_qty=l.done_qty==null?null:+l.done_qty,l)),mixes,temps:temps.map(t=>(t.temp=+t.temp,t))}},
   async cookAddLine(r){chk(await sb.from('cook_lines').insert(r))},
   async cookDelLine(id){chk(await sb.from('cook_lines').delete().eq('id',id))},
   async cookAddMix(r){chk(await sb.from('cook_mixes').insert(r))},
@@ -73,10 +76,6 @@ window.PrepDB={
   async photoUrl(path){if(/^data:/.test(path))return path;const d=chk(await sb.storage.from(BUCKET).createSignedUrl(path,3600));return d.signedUrl},
   async savePush(sub){const j=sub.toJSON();chk(await sb.from('push_subscriptions').upsert({endpoint:j.endpoint,user_id:me.id,p256dh:j.keys.p256dh,auth:j.keys.auth,device:navigator.userAgent.slice(0,120)}))},
   async removePush(endpoint){chk(await sb.from('push_subscriptions').delete().eq('endpoint',endpoint))},
-  async notify(payload){const {data,error}=await sb.functions.invoke('notify',{body:payload});if(error)console.warn('notify',error.message);return data},
-  async syncNotion(force){if(!C.NOTION_SYNC)return {ok:true,msg:''};
-    const {data,error}=await sb.functions.invoke('notion-dressings',{body:{force:!!force}});
-    if(error){let m=error.message||'Could not reach the Notion sync.';try{const b=await error.context.json();if(b&&b.error)m=b.error}catch(e){}return {ok:false,msg:m}}
-    return {ok:true,msg:(data&&data.message)||''}}
+  async notify(payload){const {data,error}=await sb.functions.invoke('swift-service',{body:payload});if(error)console.warn('notify',error.message);return data}
 };
 })();

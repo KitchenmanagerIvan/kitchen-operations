@@ -172,5 +172,14 @@ drop policy if exists push_own on public.push_subscriptions;
 create policy push_own on public.push_subscriptions for all to authenticated
   using (user_id = auth.uid()) with check (user_id = auth.uid() and public.is_active());
 
+-- Access for signed-in users (new Supabase projects don't grant it automatically).
+-- The policies above still decide what each person can see or change.
+grant usage on schema public to authenticated, service_role;
+grant select, insert, update, delete on all tables in schema public to authenticated;
+grant all on all tables in schema public to service_role;
+grant execute on function public.is_active(), public.is_admin(), public.kitchen_today(), public.ensure_recurring(date) to authenticated;
+alter default privileges in schema public grant select, insert, update, delete on tables to authenticated;
+alter default privileges in schema public grant all on tables to service_role;
+
 -- Nothing at all for visitors who are not signed in.
 revoke all on public.profiles, public.tasks, public.recurring, public.messages, public.handovers, public.dressing_names, public.push_subscriptions from anon;

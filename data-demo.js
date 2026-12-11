@@ -32,7 +32,7 @@ function seed(){
     t(today,10,'Chicken thighs marinated',18,'kg','cook','u5'),
     t(y,1,'Red pepper brunoise',7,'kg','cut','u1',doneX(39,7,'u1',1500)),
     t(y,2,'Red pepper brunoise',6,'kg','cut','u2',doneX(45,6,'u2',1450)),
-    t(y,3,'Caesar dressing',100,'cups','dressing','u3',Object.assign(doneX(30,100,'u3',1400),{synced:true,notion_date:today})),
+    t(y,3,'Caesar dressing',100,'cups','dressing','u3',Object.assign(doneX(30,100,'u3',1400),{})),
     t(y,4,'Cucumber slices',6,'kg','cut','u4',doneX(27,6,'u4',1420)),
     t(y,5,'Chicken thighs marinated',15,'kg','cook','u5'),
     t(t2,1,'Red pepper brunoise',9,'kg','cut','u1'),
@@ -104,6 +104,8 @@ window.PrepDB={
   async cookUpdLine(id,p){const l=(S.cook.lines||[]).find(x=>x.id===id);if(l)Object.assign(l,p);emit()},
   async cookUpdMix(id,p){const m=(S.cook.mixes||[]).find(x=>x.id===id);if(!m)return;if(p.status==='done'&&me&&!me.is_admin){const last={};for(const t of S.cook.temps.filter(t=>t.mix_id===id))last[t.tray]=t.temp;const v=Object.values(last);if(!v.length)throw new Error('Measure the temperature of every tray first');if(v.some(x=>x<75))throw new Error('A tray is under 75 °C – keep cooking and measure again')}Object.assign(m,p);emit()},
   async cookAddTemp(r){if(!S.cook.temps.some(t=>t.id===r.id))S.cook.temps.push({by_id:me&&me.id,at:new Date().toISOString(),...r});emit()},
+  async cookRange(from,to){const c=S.cook=S.cook||{lines:[],mixes:[],temps:[],cats:{}};const M=c.mixes.filter(m=>m.date>=from&&m.date<=to),ids=M.map(m=>m.id);
+    return clone({lines:c.lines.filter(l=>l.date>=from&&l.date<=to),mixes:M,temps:c.temps.filter(t=>ids.includes(t.mix_id))})},
   async cookAddLine(r){S.cook.lines.push({id:uid(),status:'todo',done_qty:null,done_by:null,done_at:null,...r});emit()},
   async cookDelLine(id){S.cook.lines=S.cook.lines.filter(l=>l.id!==id);emit()},
   async cookAddMix(r){S.cook.mixes.push({id:uid(),status:'todo',done_by:null,done_at:null,...r});emit()},
@@ -119,6 +121,5 @@ window.PrepDB={
   async uploadPhoto(taskId,blob){return await new Promise((ok,bad)=>{const r=new FileReader();r.onload=()=>ok(r.result);r.onerror=bad;r.readAsDataURL(blob)})},
   async photoUrl(path){return path},
   async notify(){return {message:'demo'}},
-  async syncNotion(){let n=0;const nw=window.PrepUtil.nextWorkDay;for(const t of S.tasks){if(t.action==='dressing'&&t.status==='done'&&t.synced===false){t.synced=true;t.notion_date=nw(t.date);t.sync_error=null;n++}}if(n)emit();return {ok:true,msg:n?'Demo: '+n+' dressing'+(n>1?'s':'')+' marked as sent to Notion.':''}}
 };
 })();

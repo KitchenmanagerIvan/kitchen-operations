@@ -29,8 +29,5 @@ window.PREP_CONFIG = {
   DELIVERY_DAYS: [1, 2, 3, 4, 5],
 
   // Phone notifications with the app closed: public key from tools/make-push-keys.html
-  PUSH_PUBLIC_KEY: '',
-
-  // Send finished dressing cups to the Notion "Dressing Stock Log" (needs the notion-dressings function).
-  NOTION_SYNC: false
+  PUSH_PUBLIC_KEY: 'BOwlQCObH7UDdeVzqaW7W9OL-78G-cZgGfGexceFJuFO2Q6VeKJyUTuP_pXgbGJwDZDA7naVGot5EloXftavWAs'
 };
