@@ -34,7 +34,7 @@ const endMs=(date,end)=>{if(!end)return null;const [h,m]=end.split(':').map(Numb
 
 /* ---------- paste parsers ---------- */
 function parsePlan(txt,cats){const out=[];let slot='',end=null,sort=0;
-  for(const raw of String(txt).split(/\r?\n/)){if(!raw.trim())continue;let c=(raw.includes('\t')?raw.split('\t'):raw.split('|')).map(x=>x.trim());
+  for(const raw of String(txt).split(/\r?\n/)){if(!raw.trim()||/^\s*--/.test(raw))continue;let c=(raw.includes('\t')?raw.split('\t'):raw.split('|')).map(x=>x.trim());
     if(c.length===1)c=['',c[0],'',''];
     let [t,it,q,ins]=[c[0]||'',c[1]||'',c[2]||'',c.slice(3).filter(Boolean).join(' · ')];
     if(t){slot=t.replace(/\s+/g,'');const m=slot.match(/(\d{1,2})[:.](\d{2})\s*$/);end=m?m[1].padStart(2,'0')+':'+m[2]:null}
@@ -155,7 +155,7 @@ function draw(){const d=cur.data;if(!d)return;const {date,admin}=cur,now=Date.no
   const prev=(kind)=>{const t=$(kind==='lines'?'#ck_pl':'#ck_mx').value;const rows=kind==='lines'?parsePlan(t,d.cats):parseMixes(t);
     $('#ck_prev').innerHTML=rows.length?'<div class="card" style="margin-top:10px">Will '+(kind==='lines'?'create <b>'+rows.filter(r=>r.kind==='line').length+' ingredients</b> in <b>'+new Set(rows.map(r=>r.slot)).size+' time slots</b>':'create <b>'+rows.length+' mixes</b>: '+rows.map(m=>esc(m.letter)).join(', '))+'.</div>':'';return rows};
   $('#ck_pl').oninput=()=>prev('lines');$('#ck_mx').oninput=()=>prev('mixes');
-  const save=async(kind,btn)=>{const rows=prev(kind);if(!rows.length)return toast('Nothing recognised – check the columns.');
+  const save=async(kind,btn)=>{const rows=prev(kind);if(!rows.length||(kind==='lines'&&!rows.some(r=>r.kind==='line')))return toast('No ingredients with a quantity found – copy the table from Excel (Time · Ingredient · Quantity · Instructions).');
     const started=kind==='lines'?d.lines.some(l=>l.status==='done'):d.mixes.some(m=>m.status==='done'||d.temps.some(t=>t.mix_id===m.id));
     if(started&&!btn.dataset.sure){btn.dataset.sure=1;btn.textContent='Ticks already made – tap again to replace';return}
     btn.disabled=true;try{await DB.cookReplace(date,kind==='lines'?rows:[],kind==='mixes'?rows:[],kind);$(kind==='lines'?'#ck_pl':'#ck_mx').value='';$('#ck_prev').innerHTML='';toast(kind==='lines'?'Night plan saved.':'Mixes saved.');load(date)}catch(e){err(e);btn.disabled=false}};
