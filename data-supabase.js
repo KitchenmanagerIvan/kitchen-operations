@@ -41,6 +41,16 @@ window.PrepDB={
   async dressingLabels(){return chk(await sb.rpc('dressing_labels'))},
   async countDressing(label,qty,date){return chk(await sb.rpc('add_dressing_count',{p_label:label,p_qty:qty,p_date:date}))},
   async replaceUsed(date,rows){const names=rows.map(r=>r.name);if(names.length)chk(await sb.from('dressing_moves').delete().eq('kind','used').eq('date',date).in('name',names));if(rows.length)chk(await sb.from('dressing_moves').insert(rows))},
+  async recipes(){return chk(await sb.from('catering_recipes').select('*').is('deleted_at',null).order('name'))},
+  async saveRecipe(r){const x=Object.assign({},r,{updated_at:new Date().toISOString()});if(x.id){const id=x.id;delete x.id;delete x.created_at;delete x.created_by;return chk(await sb.from('catering_recipes').update(x).eq('id',id).select().single())}delete x.id;return chk(await sb.from('catering_recipes').insert(x).select().single())},
+  async deleteRecipe(id){chk(await sb.from('catering_recipes').update({deleted_at:new Date().toISOString()}).eq('id',id))},
+  async cEvents(from,to){return chk(await sb.from('catering_events').select('*, items:catering_items(*)').gte('date',from).lte('date',to).order('date').order('ready_time')).map(e=>(e.ready_time=e.ready_time?String(e.ready_time).slice(0,5):null,e.items=(e.items||[]).map(i=>(i.portions=+i.portions,i)).sort((a,b)=>a.sort-b.sort),e))},
+  async saveEvent(ev,items){const x=Object.assign({},ev);let id=x.id;delete x.id;delete x.items;delete x.created_at;delete x.created_by;
+    if(id)chk(await sb.from('catering_events').update(x).eq('id',id));else id=chk(await sb.from('catering_events').insert(x).select('id').single()).id;
+    chk(await sb.from('catering_items').delete().eq('event_id',id));if(items.length)chk(await sb.from('catering_items').insert(items.map((it,k)=>({event_id:id,recipe_id:it.recipe_id,portions:it.portions,sort:k}))));return id},
+  async deleteEvent(id){chk(await sb.from('catering_events').delete().eq('id',id))},
+  async uploadFile(folder,file){const ext=(file.name||'').split('.').pop().toLowerCase().replace(/[^a-z0-9]/g,'')||'bin';const path=folder+'/'+Date.now()+'-'+Math.random().toString(36).slice(2,6)+'.'+ext;
+    chk(await sb.storage.from(BUCKET).upload(path,file,{contentType:file.type||'application/octet-stream',upsert:false}));return path},
   async uploadPhoto(taskId,blob){const path=taskId+'/'+Date.now()+'-'+Math.random().toString(36).slice(2,6)+'.jpg';
     chk(await sb.storage.from(BUCKET).upload(path,blob,{contentType:'image/jpeg',upsert:false}));return path},
   async photoUrl(path){if(/^data:/.test(path))return path;const d=chk(await sb.storage.from(BUCKET).createSignedUrl(path,3600));return d.signedUrl},

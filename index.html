@@ -9,14 +9,14 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Kitchen Ops">
-<link rel="manifest" href="manifest.webmanifest?v=10">
+<link rel="manifest" href="manifest.webmanifest?v=12">
 <link rel="icon" type="image/png" href="https://kitchenmanagerivan.github.io/kitchen-operations/app-icon-192.png">
 <link rel="apple-touch-icon" sizes="180x180" href="https://kitchenmanagerivan.github.io/kitchen-operations/apple-touch-icon.png">
 <link rel="apple-touch-icon-precomposed" sizes="180x180" href="https://kitchenmanagerivan.github.io/kitchen-operations/apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap" rel="stylesheet">
 <!-- APP_VERSION: change the ?v= number on every update so phones load the new files -->
-<link rel="stylesheet" href="app.css?v=10">
+<link rel="stylesheet" href="app.css?v=12">
 </head>
 <body>
 <header class="top" id="top"></header>
@@ -25,14 +25,14 @@
 <main id="main"></main>
 <dialog id="dlg"></dialog>
 <div id="toast" class="toast" role="status" hidden></div>
-<script src="config.js?v=10"></script>
-<script src="util.js?v=10"></script>
+<script src="config.js?v=12"></script>
+<script src="util.js?v=12"></script>
 <script>
 // Load the live (Supabase) data layer when keys are filled in, otherwise the demo.
 (function(){
-  var V='10', C=window.PREP_CONFIG, live=!!(C.SUPABASE_URL&&C.SUPABASE_ANON_KEY);
+  var V='12', C=window.PREP_CONFIG, live=!!(C.SUPABASE_URL&&C.SUPABASE_ANON_KEY);
   var list=live?['https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js','data-supabase.js?v='+V]:['data-demo.js?v='+V];
-  list.push('app.js?v='+V);
+  list.push('app.js?v='+V);list.push('catering.js?v='+V);
   (function next(i){if(i>=list.length)return;var s=document.createElement('script');s.src=list[i];s.onload=function(){next(i+1)};
     s.onerror=function(){var n=document.getElementById('note');n.hidden=false;n.className='banner off';n.textContent='Could not load the app ('+list[i].split('?')[0]+'). Check the internet and refresh.'};
     document.body.appendChild(s)})(0);

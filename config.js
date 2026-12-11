@@ -11,7 +11,7 @@ window.PREP_CONFIG = {
   KITCHEN_NAME: 'Bella&Bona Munich',
 
   // Extra sections, switched on when you want them
-  FEATURES: { repeating: false },
+  FEATURES: { repeating: false, catering: true },
 
   // The work day starts at this hour. A task ticked at 02:00 still belongs to the previous day.
   DAY_START_HOUR: 4,

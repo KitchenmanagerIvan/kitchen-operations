@@ -39,7 +39,7 @@ const err=e=>{console.warn(e);banner('Could not save: '+(e&&e.message||e),'warn'
 function go(h){if(location.hash===h){render();return}st.navs++;location.hash=h}
 
 /* ---------------- routing ---------------- */
-function route(){const p=location.hash.replace(/^#\/?/,'').split('/');return {name:p[0]||'home',a:p[1]||'',b:p[2]||''}}
+function route(){const p=location.hash.replace(/^#\/?/,'').split('/');return {name:p[0]||'home',a:p[1]||'',b:p[2]||'',c:p[3]||''}}
 window.addEventListener('hashchange',()=>{st.finishing=null;render()});
 
 /* ---------------- data loading ---------------- */
@@ -74,8 +74,8 @@ function shell(){const r=route();const adm=isAdmin();
   if($('#admBtn'))$('#admBtn').onclick=()=>go('#/admin');if($('#repBtn'))$('#repBtn').onclick=()=>go('#/report');
   if($('#outBtn'))$('#outBtn').onclick=async()=>{if(st.push==='on'){try{const reg=await navigator.serviceWorker.getRegistration();const sub=reg&&await reg.pushManager.getSubscription();if(sub){await DB.removePush(sub.endpoint);await sub.unsubscribe()}}catch(e){}}st.push=null;await DB.signOut();st.me=null;if(st.unsub)st.unsub();st.unsub=null;st.loadedDay=null;st.dressLoaded=false;go('#/')};
   const sub=$('#subnav');
-  if(adm&&r.name==='admin'){const items=[['','Today'],['dressings','Dressings'],['report','Report'],['week','Week'],...(C.FEATURES&&C.FEATURES.repeating?[['repeat','Repeating']]:[]),['messages','Messages'],['people','People'],['stats','Times'],['qr','QR']];
-    const cur=r.a==='day'?'':r.a;sub.innerHTML=items.map(([k,l])=>'<a href="#/admin'+(k?'/'+k:'')+'"'+(cur===k?' aria-current="page"':'')+'>'+l+'</a>').join('');sub.hidden=false}
+  if(adm&&r.name==='admin'){const items=[['','Today'],['dressings','Dressings'],['report','Report'],...(C.FEATURES&&C.FEATURES.catering?[['catering','Catering']]:[]),['week','Week'],...(C.FEATURES&&C.FEATURES.repeating?[['repeat','Repeating']]:[]),['messages','Messages'],['people','People'],['stats','Times'],['qr','QR']];
+    const cur=r.a==='day'?'':(r.a==='recipe'||r.a==='cevent')?'catering':r.a;sub.innerHTML=items.map(([k,l])=>'<a href="#/admin'+(k?'/'+k:'')+'"'+(cur===k?' aria-current="page"':'')+'>'+l+'</a>').join('');sub.hidden=false}
   else sub.hidden=true;}
 
 /* keep typed text when the screen redraws */
@@ -95,6 +95,7 @@ async function render(){shell();const r=route();
     if(sub==='week')return renderWeek(r.b);
     if(sub==='dressings')return renderDressings();
     if(sub==='report')return renderReport(r.b||today(),'#/admin/report/');
+    if(sub==='catering'||sub==='recipe'||sub==='cevent')return catering(r);
     if(sub==='repeat')return renderRepeat();
     if(sub==='messages')return keepInputs(renderMsgs);
     if(sub==='people')return keepInputs(renderPeople);
@@ -103,6 +104,7 @@ async function render(){shell();const r=route();
   if(r.name==='task'){if(!st.loadedDay){await loadDay(today());return}if(!st.tasks.find(t=>t.id===r.a)&&st.loadedDay)return main().innerHTML='<div class="band"><div class="empty">Task not found on this day.</div></div>';return keepInputs(()=>renderTask(r.a))}
   if(r.name==='handover')return keepInputs(renderHandover);
   if(r.name==='count')return renderCount();
+  if(r.name==='catering'||r.name==='print')return catering(r);
   if(r.name==='report'){if(!st.me.can_report&&!isAdmin()){go('#/');return}return renderReport(r.a||today(),'#/report/')}
   const d=r.name==='day'&&r.a?r.a:today();st.day=d;
   if(st.loadedDay!==d){await loadDay(d);return}
@@ -132,9 +134,11 @@ function renderHome(){const d=st.day,ro=d!==today()&&d!==addDays(today(),1),me=s
   const byTime=(a,b)=>(a.ready_by?readyMs(a.date,a.ready_by):9e15)-(b.ready_by?readyMs(b.date,b.ready_by):9e15)||(a.sort||0)-(b.sort||0);
   const own=list.filter(t=>!open(t));
   const free=list.filter(t=>open(t)&&t.status==='todo').sort((a,b)=>(b.urgent-a.urgent)||byTime(a,b));
-  const urgent=own.filter(t=>t.urgent&&t.status!=='done').sort(byTime);
-  const running=own.filter(t=>!t.urgent&&(t.status==='doing'||t.status==='paused')).sort(byTime);
-  const todo=own.filter(t=>!t.urgent&&t.status==='todo').sort(byTime);
+  const isCat=t=>t.area==='catering';
+  const cater=own.filter(t=>isCat(t)&&t.status!=='done').sort((a,b)=>(b.urgent-a.urgent)||byTime(a,b));
+  const urgent=own.filter(t=>!isCat(t)&&t.urgent&&t.status!=='done').sort(byTime);
+  const running=own.filter(t=>!isCat(t)&&!t.urgent&&(t.status==='doing'||t.status==='paused')).sort(byTime);
+  const todo=own.filter(t=>!isCat(t)&&!t.urgent&&t.status==='todo').sort(byTime);
   const done=list.filter(t=>t.status==='done').sort((a,b)=>(b.finished_at||'').localeCompare(a.finished_at||''));
   const left=own.filter(t=>t.status!=='done').length;
   const msgs=st.msgs.filter(m=>!m.show_until||m.show_until>=today());
@@ -153,12 +157,12 @@ function renderHome(){const d=st.day,ro=d!==today()&&d!==addDays(today(),1),me=s
   if(!list.length)h+='<div class="empty">Nothing for you on this day yet.</div>';
   if(d===today()&&own.length&&!left&&free.length)h+='<div class="card hand"><h3>Your tasks are done 👏</h3>Take one of the <b>not assigned</b> tasks below.</div>';
   if(d===today()&&!left&&!free.length&&list.length)h+='<div class="card hand"><h3>All done for today? 👏</h3>Check tomorrow’s prep and work ahead.<div style="margin-top:8px"><button class="pri" data-day="'+addDays(d,1)+'">See tomorrow’s prep ›</button></div></div>';
-  h+=sec('Urgent',urgent,'red')+sec('In progress',running)+sec(own.length?'Your tasks':'To do',todo);
+  h+=sec('Urgent',urgent,'red')+sec('In progress',running)+sec(own.length?'Your tasks':'To do',todo)+sec('🍽 Catering',cater);
   if(free.length)h+='<div class="sec" style="margin-top:30px">Not assigned – for anyone</div><p class="mute small" style="margin:0 0 4px">Nobody has these yet. When your own tasks are done, tap <b>Take it</b> and it becomes yours.</p><div class="rail">'+free.map(t=>ticket(t,ro)).join('')+'</div>';
   h+=sec('Done',done);
-  if(!ro)h+='<div style="margin-top:28px" class="row"><button id="handBtn">✍️ Write handover note</button><button id="cntBtn">🥗 Count dressing stock</button></div>';
+  if(!ro)h+='<div style="margin-top:28px" class="row"><button id="handBtn">✍️ Write handover note</button><button id="cntBtn">🥗 Count dressing stock</button>'+(C.FEATURES&&C.FEATURES.catering?'<button id="catBtn">🍽 Catering</button>':'')+'</div>';
   main().innerHTML=h+'</div>';bindDayer('#/day/');bindTickets();bindHelp();
-  if($('#handBtn'))$('#handBtn').onclick=()=>go('#/handover');if($('#cntBtn'))$('#cntBtn').onclick=()=>go('#/count');
+  if($('#handBtn'))$('#handBtn').onclick=()=>go('#/handover');if($('#cntBtn'))$('#cntBtn').onclick=()=>go('#/count');if($('#catBtn'))$('#catBtn').onclick=()=>go('#/catering');
   bindPush();
   main().querySelectorAll('[data-pa]').forEach(b=>b.onclick=()=>upd(b.dataset.id,{partner_status:b.dataset.pa}).then(()=>toast(b.dataset.pa==='accepted'?'Confirmed – thanks!':'Noted – it counts for them only.')))}
 
@@ -296,11 +300,12 @@ function helpAlert(){if(!isAdmin())return;if(!st.helpSeen){st.helpSeen=new Set()
   const fresh=[];for(const t of helpOpen()){const k=t.id+(t.help_at||'');if(st.helpSeen.has(k))continue;st.helpSeen.add(k);fresh.push((pName(t.worker||t.assignee)||'Someone')+' needs help: '+t.item)}
   if(!fresh.length)return;toast('🆘 '+(fresh.length===1?fresh[0]:fresh.length+' help requests – see the red cards'));
   for(const msg of fresh){try{if('Notification' in window&&Notification.permission==='granted')new Notification('Kitchen Operations',{body:msg})}catch(e){}}}
-function renderBoard(){const d=st.day,ts=st.tasks;
+function renderBoard(){const d=st.day,ar=st.boardArea||'all',ts=ar==='all'?st.tasks:st.tasks.filter(t=>(t.area||'prep')===ar);
   const n=ts.length,done=ts.filter(t=>t.status==='done').length,doing=ts.filter(t=>t.status==='doing'||t.status==='paused').length,late=ts.filter(t=>['late','donelate'].includes(timing(t))).length;
   const mins=ts.reduce((a,t)=>a+elapsed(t),0)/60000;
   let h='<div class="band"><div class="dayer"><button data-aday="'+addDays(d,-1)+'" aria-label="Previous day">‹</button><b>'+(d===today()?'Today · ':'')+dayLabel(d)+'</b><button data-aday="'+addDays(d,1)+'" aria-label="Next day">›</button></div>';
   h+=carryCard(d)+missingCard();
+  if(C.FEATURES&&C.FEATURES.catering)h+='<div class="row" style="margin:6px 0">'+[['all','All'],['prep','Prep'],['catering','🍽 Catering']].map(([k,l])=>'<button data-area="'+k+'"'+(ar===k?' class="pri"':'')+'>'+l+'</button>').join('')+'</div>';
   h+='<div class="row between"><h1>Prep board</h1><input type="date" id="dpick" value="'+d+'" aria-label="Pick a day"></div>';
   h+='<div class="kpis">'+[['Tasks',n],['Done',done],['In progress',doing],['Late',late],['Complete',n?Math.round(done/n*100)+'%':'–'],['Minutes logged',Math.round(mins)]].map(k=>'<div class="kpi"><span class="small mute">'+k[0]+'</span><b>'+k[1]+'</b></div>').join('')+'</div>';
   h+='<div class="bar" aria-label="Progress">'+(n?'<span style="width:'+done/n*100+'%;background:var(--green)"></span><span style="width:'+doing/n*100+'%;background:var(--amber)"></span>':'')+'</div><p class="small mute" style="margin:6px 0 0"><span style="color:var(--green)">■</span> done &nbsp;<span style="color:var(--amber)">■</span> in progress &nbsp;■ not started</p>';
@@ -317,7 +322,7 @@ function renderBoard(){const d=st.day,ts=st.tasks;
    ts.map((t,i)=>{const r=rate(t);const s={todo:'Not started',doing:'In progress',paused:'Paused',done:'Done'}[t.status];
     return '<tr draggable="true" data-row="'+t.id+'"><td data-l="Order"><div class="btns"><span class="handle" title="Drag to reorder">⠿</span><button data-up="'+i+'" aria-label="Move up"'+(i?'':' disabled')+'>↑</button><button data-dn="'+i+'" aria-label="Move down"'+(i<ts.length-1?'':' disabled')+'>↓</button></div></td>'+
     '<td data-l="Task"><select data-ty="'+t.id+'" aria-label="Type">'+Object.entries(ACT).map(([k,v])=>'<option value="'+k+'"'+(k===act(t)?' selected':'')+'>'+v+'</option>').join('')+'</select> <button class="ghost" data-edit="'+t.id+'" style="font-weight:800;text-align:left">'+esc(t.item)+'</button>'+
-      '<div class="meta" style="display:flex;gap:4px;flex-wrap:wrap">'+(t.urgent?'<span class="pill urgent">Urgent</span>':'')+readyChip(t)+(t.recurring_id?'<span class="pill">Repeats</span>':'')+helpChip(t)+(t.op_note?'<span class="pill" title="'+esc(t.op_note)+'">📝 note</span>':'')+((t.photos||[]).length?'<button class="ghost" data-open="'+t.id+'">📷 '+t.photos.length+'</button>':'')+(t.partner?'<span class="pill">with '+esc(pName(t.partner))+' ('+esc(t.partner_status)+')</span>':'')+'</div></td>'+
+      '<div class="meta" style="display:flex;gap:4px;flex-wrap:wrap">'+(t.urgent?'<span class="pill urgent">Urgent</span>':'')+readyChip(t)+(t.recurring_id?'<span class="pill">Repeats</span>':'')+(t.area==='catering'?'<span class="pill">🍽 Catering</span>':'')+helpChip(t)+(t.op_note?'<span class="pill" title="'+esc(t.op_note)+'">📝 note</span>':'')+((t.photos||[]).length?'<button class="ghost" data-open="'+t.id+'">📷 '+t.photos.length+'</button>':'')+(t.partner?'<span class="pill">with '+esc(pName(t.partner))+' ('+esc(t.partner_status)+')</span>':'')+'</div></td>'+
     '<td data-l="Qty" class="n">'+(act(t)==='task'?'':esc(fmtNum(t.qty))+' '+esc(t.unit||''))+'</td>'+
     '<td data-l="Assigned">'+(t.status==='todo'?'<select data-as="'+t.id+'" aria-label="Assigned to">'+opts(t.assignee)+'</select>':esc(pName(t.worker||t.assignee)))+'</td>'+
     '<td data-l="Status"><span class="pill '+t.status+'">'+s+'</span></td><td data-l="Started" class="n">'+hm(t.started_at)+'</td>'+
@@ -335,7 +340,7 @@ function dressBlock(){const ds=st.tasks.filter(t=>act(t)==='dressing');if(!ds.le
   (C.NOTION_SYNC?'':'<div class="row" style="margin-top:10px"><a href="#/admin/dressings" class="pill" style="text-decoration:none;padding:8px 14px">Dressing stock ›</a><span class="small mute">Cups filled go into the stock automatically.</span></div>')+
   (C.NOTION_SYNC?'<div class="row" style="margin-top:10px"><button id="syncBtn">Send dressings to Notion now</button><span class="small mute">Cups filled go to “Produced (actual)” in the Dressing Stock Log, on the next working day’s row.</span></div>':'')}
 
-function bindBoard(){const m=main();if($('#carryBtn'))$('#carryBtn').onclick=moveUnfinished;bindHelp();bindPush();
+function bindBoard(){const m=main();m.querySelectorAll('[data-area]').forEach(b=>b.onclick=()=>{st.boardArea=b.dataset.area;render()});if($('#carryBtn'))$('#carryBtn').onclick=moveUnfinished;bindHelp();bindPush();
   m.querySelectorAll('[data-aday]').forEach(b=>b.onclick=()=>go('#/admin/day/'+b.dataset.aday));
   $('#dpick').onchange=e=>{if(e.target.value)go('#/admin/day/'+e.target.value)};
   $('#newT').onclick=()=>taskDialog(null);
@@ -633,5 +638,8 @@ addEventListener('online',()=>{net();if(st.loadedDay)refresh()});addEventListene
   render();
   if('serviceWorker' in navigator&&location.protocol==='https:'&&DB.mode==='live')navigator.serviceWorker.register('sw.js').catch(()=>{});
 })();
+function catering(r){if(!(C.FEATURES&&C.FEATURES.catering)||!window.PrepCatering){main().innerHTML='<div class="band"><div class="empty">Catering is not available. Refresh the app.</div></div>';return}
+  try{return window.PrepCatering.render(r)}catch(e){console.error(e);main().innerHTML='<div class="band"><div class="empty">Catering could not open: '+esc(e.message)+'</div></div>'}}
 window.PrepApp={state:st,parseLine};
+window.PrepCore={st,DB,C,U,esc,fmtNum,hm,dayLabel,addDays,today,go,render,refresh,toast,err,banner,isAdmin,activePeople,pName,main,$,compress,act,ACT};
 })();
