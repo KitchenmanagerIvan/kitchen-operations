@@ -16,6 +16,11 @@ const CATS={
   protein:{l:'Frozen protein',  bg:'#DB2777', fg:'#fff'},
   can:    {l:'Can / vacuum',    bg:'#1D4ED8', fg:'#fff'}};
 const HEAD={bg:'#FACC15',fg:'#1D1400'};
+// fixed colour per dish letter (same every week – the menu changes, the letters don't). 1–8 = A–H.
+const LETTER={A:'#FFBF00',B:'#0700FF',C:'#19E8E8',D:'#FFFFFF',E:'#818100',F:'#DFA2CC',G:'#008200',H:'#00D1EF',J:'#5F0088',K:'#A8A8A8',L:'#03B803',M:'#FF00FF',N:'#0D0E6D',O:'#FFA400',P:'#FFC0CE',R:'#FF0000',S:'#C44C1F',T:'#008281',U:'#150CC9',V:'#BD00DC',X:'#DEDEDE',Y:'#FFFF00',Z:'#FFFFFF'};
+const DARKTXT=new Set(['D','X','Y','Z']);
+function letterStyle(letter){let k=String(letter||'').trim().toUpperCase().match(/^([A-Z]|\d)/);k=k?k[1]:'';if(/\d/.test(k)&&+k>=1&&+k<=8)k='ABCDEFGH'[+k-1];
+  const bg=LETTER[k];if(!bg)return 'background:#374151;color:#fff';return 'background:'+bg+';color:'+(DARKTXT.has(k)?'#000':'#fff')+(bg==='#FFFFFF'?';box-shadow:inset 0 0 0 2px #111':'')}
 const key=s=>String(s||'').toLowerCase().replace(/\s+/g,' ').trim();
 function guessCat(item,instr,cats){const k=key(item);if(cats&&cats[k]&&CATS[cats[k]])return cats[k];const i=String(instr||'');
   if(/\bopen\b|\bvac(uum)?\b|\bcan\b/i.test(i))return 'can';
@@ -127,12 +132,12 @@ function draw(){const d=cur.data;if(!d)return;const {date,admin}=cur,now=Date.no
   if(admin)h+='<div class="row" style="margin-top:10px"><button id="ck_addl">+ Add ingredient</button></div>';
   if(lines.length)h+='<div class="row" style="gap:6px;margin-top:10px">'+Object.values(CATS).map(c=>pill(c,c.l)).join('')+'</div>';
   // ---- 2 · mixes
-  const mixes=[...d.mixes].sort((a,b)=>(a.status==='done')-(b.status==='done')||a.sort-b.sort);const mEnd=endMs(date,MIX_END),mLate=now>mEnd&&mixes.some(m=>m.status!=='done');
+  const mixes=[...d.mixes].sort((a,b)=>(a.status==='done')-(b.status==='done')||String(a.letter).localeCompare(String(b.letter),undefined,{numeric:true})||a.sort-b.sort);const mEnd=endMs(date,MIX_END),mLate=now>mEnd&&mixes.some(m=>m.status!=='done');
   h+='<div class="row between" style="margin:26px 0 6px;padding:8px 12px;border-radius:10px;background:'+(mLate?'#DC2626':'#111827')+';color:#fff"><b style="font-size:17px">🕒 '+MIX_FROM+' – '+MIX_END+' · cook and serve</b><b>'+mixes.filter(m=>m.status==='done').length+'/'+mixes.length+(mLate?' · late':'')+'</b></div>';
   h+='<h2 style="margin-top:8px">Cooking mixes <span class="pill'+(mixes.length&&mixes.every(m=>m.status==='done')?' done':'')+'">'+mixes.filter(m=>m.status==='done').length+'/'+mixes.length+'</span></h2><p class="small mute" style="margin-top:0">Core temperature of <b>every tray</b>: at least <b>75 °C</b>, ideally 80 °C.</p>';
   if(!mixes.length)h+='<div class="empty">'+(admin?'No mixes yet – paste them below.':'No mixes for this night yet.')+'</div>';
   for(const m of mixes){const tr=lastTemps(d.temps,m.id),bad=tr.filter(t=>t.temp<75),ok=m.status==='done',next=(tr.reduce((a,t)=>Math.max(a,t.tray),0))+1;
-    h+='<div class="card" style="margin:10px 0;'+(ok?'opacity:.6;':'')+'border:3px solid '+(ok?'#15A34A':bad.length?'#DC2626':'transparent')+'"><div class="row" style="gap:10px;align-items:center"><span style="background:'+CATS.sauce.bg+';color:#fff;font-weight:900;font-size:22px;border-radius:10px;padding:4px 12px">'+esc(m.letter||'·')+'</span><b style="font-size:18px;flex:1">'+esc(m.name)+'</b>'+(ok?'<span class="pill done">✓ Done</span>':'')+(admin?'<button data-me="'+m.id+'" aria-label="Edit or delete" style="min-width:52px;font-size:20px">✎</button>':'')+'</div>'+
+    h+='<div class="card" style="margin:10px 0;'+(ok?'opacity:.6;':'')+'border:3px solid '+(ok?'#15A34A':bad.length?'#DC2626':'transparent')+'"><div class="row" style="gap:10px;align-items:center"><span style="'+letterStyle(m.letter)+';font-weight:900;font-size:26px;border-radius:10px;padding:6px 14px;min-width:56px;text-align:center">'+esc(m.letter||'·')+'</span><b style="font-size:18px;flex:1">'+esc(m.name)+'</b>'+(ok?'<span class="pill done">✓ Done</span>':'')+(admin?'<button data-me="'+m.id+'" aria-label="Edit or delete" style="min-width:52px;font-size:20px">✎</button>':'')+'</div>'+
       '<table style="margin:8px 0;width:100%"><tbody>'+(m.ingredients||[]).map(i=>'<tr><td style="font-size:16px">'+esc(i.name)+'</td><td class="n" style="font-size:18px"><b>'+fmtNum(i.qty)+' '+esc(i.unit||'')+'</b></td></tr>').join('')+'</tbody></table>'+
       (m.instr?'<div style="font-weight:700;margin-bottom:8px">'+esc(m.instr)+'</div>':'')+
       '<div class="row" style="gap:6px;flex-wrap:wrap">'+tr.map(t=>{const c=tcol(t.temp);return '<button data-tt="'+m.id+'|'+t.tray+'" title="Measure this tray again" style="background:'+c.bg+';color:'+c.fg+';border:0;border-radius:10px;padding:8px 12px;font-weight:800">Tray '+t.tray+' · '+fmtNum(t.temp)+' °C · '+hm(t.at)+'</button>'}).join('')+'</div>'+
