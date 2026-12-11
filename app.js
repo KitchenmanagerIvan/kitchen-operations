@@ -311,7 +311,9 @@ function helpAlert(){if(!isAdmin())return;if(!st.helpSeen){st.helpSeen=new Set()
   if(!fresh.length)return;toast('🆘 '+(fresh.length===1?fresh[0]:fresh.length+' help requests – see the red cards'));
   for(const msg of fresh){try{if('Notification' in window&&Notification.permission==='granted')new Notification('Kitchen Operations',{body:msg})}catch(e){}}}
 // board sections, in the order the manager reads them
-function boardGroups(ts){const cat=ts.filter(t=>t.area==='catering'),pr=ts.filter(t=>t.area!=='catering');
+// in each section: in progress on top, then not started, done at the bottom (own order kept inside each)
+const SRANK={doing:0,paused:0,todo:1,done:2};
+function boardGroups(ts){ts=ts.map((t,i)=>[t,i]).sort((a,b)=>(SRANK[a[0].status]??1)-(SRANK[b[0].status]??1)||a[1]-b[1]).map(x=>x[0]);const cat=ts.filter(t=>t.area==='catering'),pr=ts.filter(t=>t.area!=='catering');
   return [['catering','🍽 Catering',cat],['dressing','🥗 Dressings',pr.filter(t=>act(t)==='dressing')],['cook','🔥 Cook',pr.filter(t=>act(t)==='cook')],['cut','🔪 Cut',pr.filter(t=>act(t)==='cut')],['tray','🧺 Trays',pr.filter(t=>act(t)==='tray')],['assemble','🥪 Assemble',pr.filter(t=>act(t)==='assemble')],['other','📦 Pieces & other tasks',pr.filter(t=>!['dressing','cook','cut','tray','assemble'].includes(act(t)))]]}
 function adminDone(t){const dlg=$('#dlg'),isT=act(t)==='task',isD=act(t)==='dressing',who=t.worker||t.assignee||'';
   dlg.innerHTML='<form class="in" method="dialog"><h2>Mark as done</h2><p style="margin-top:0"><b>'+esc(t.item)+'</b>'+(isT?'':' · planned '+fmtNum(t.qty)+' '+esc(isD?'cups':t.unit||''))+'</p><div class="form" style="grid-template-columns:1fr">'+
