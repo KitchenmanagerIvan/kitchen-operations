@@ -30,7 +30,7 @@
 <script>
 // Load the live (Supabase) data layer when keys are filled in, otherwise the demo.
 (function(){
-  var V='32', C=window.PREP_CONFIG, live=!!(C.SUPABASE_URL&&C.SUPABASE_ANON_KEY);
+  var V='33', C=window.PREP_CONFIG, live=!!(C.SUPABASE_URL&&C.SUPABASE_ANON_KEY);
   var list=live?['https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/dist/umd/supabase.min.js','data-supabase.js?v='+V]:['data-demo.js?v='+V];
   list.push('app.js?v='+V);list.push('catering.js?v='+V);list.push('cooking.js?v='+V);
   (function next(i){if(i>=list.length)return;var s=document.createElement('script');s.src=list[i];s.onload=function(){next(i+1)};

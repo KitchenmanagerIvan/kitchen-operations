@@ -112,7 +112,7 @@ async function render(){shell();const r=route();
   if(r.name==='handover')return keepInputs(renderHandover);
   if(r.name==='count')return renderCount();
   if(r.name==='catering'||r.name==='print')return catering(r);
-  if(r.name==='cooking')return cooking(r);
+  if(r.name==='cooking'){if(!isAdmin()&&!st.me.can_cook)return main().innerHTML='<div class="band"><div class="empty">🔒 Cooking is only for the people the manager chooses.</div></div>';return cooking(r)}
   if(r.name==='report'){if(!st.me.can_report&&!isAdmin()){go('#/');return}return renderReport(r.a||today(),'#/report/')}
   const d=r.name==='day'&&r.a?r.a:today();st.day=d;
   if(st.loadedDay!==d){await loadDay(d);return}
@@ -139,7 +139,7 @@ function bindDayer(base){main().querySelectorAll('[data-day]').forEach(b=>b.oncl
 
 function renderHome(){const d=st.day,ro=d!==today()&&d!==addDays(today(),1),me=st.me.id;
   const all=st.tasks.filter(t=>mine(t)||(open(t)&&t.status==='todo')||(t.worker===me)||(t.helper===me&&t.help_status==='sent'));
-  const AREAS=[['prep','Prep']].concat(C.FEATURES&&C.FEATURES.catering?[['catering','🍽 Catering']]:[]).concat([['cooking','🔥 Cooking']]);
+  const AREAS=[['prep','Prep']].concat(C.FEATURES&&C.FEATURES.catering?[['catering','🍽 Catering']]:[]).concat(isAdmin()||st.me.can_cook?[['cooking','🔥 Cooking']]:[]);
   const areaOf=t=>t.area||'prep',pend=a=>all.filter(t=>areaOf(t)===a&&t.status!=='done').length;
   if(!st.homeArea||st.homeArea==='cooking'||!AREAS.some(x=>x[0]===st.homeArea))st.homeArea=(!pend('prep')&&AREAS.some(([a])=>a!=='prep'&&pend(a)))?AREAS.find(([a])=>a!=='prep'&&pend(a))[0]:'prep';
   const area=st.homeArea,list=all.filter(t=>areaOf(t)===area);
@@ -646,14 +646,15 @@ function renderMsgs(){const t=today();
 function renderPeople(){const ps=[...st.people].sort((a,b)=>(a.active-b.active)||a.name.localeCompare(b.name));
   main().innerHTML='<div class="band"><h1>People</h1><p class="mute" style="margin-top:0">New accounts start <b>inactive</b> and see nothing until you activate them. '+(DB.mode==='demo'?'In the live app you add people in Supabase (Authentication → Users → Add user, any email works).':'To add someone: Supabase → Authentication → Users → <b>Add user</b> (any email, tick Auto confirm), then activate them here.')+'</p>'+
    (DB.mode==='demo'?'<div class="row"><input id="nn" placeholder="Name" data-keep><input id="ne" placeholder="Email" data-keep><button id="na">Add demo person</button></div>':'')+
-   '<div class="scroll"><table class="stack"><thead><tr><th>Name</th><th>Initials</th><th>Email</th><th>Active</th><th>Admin</th><th>Report</th><th></th></tr></thead><tbody>'+
+   '<div class="scroll"><table class="stack"><thead><tr><th>Name</th><th>Initials</th><th>Email</th><th>Active</th><th>Admin</th><th>Report</th><th>Cooking</th><th></th></tr></thead><tbody>'+
    ps.map(p=>'<tr><td data-l="Name"><input id="pn_'+p.id+'" data-keep value="'+esc(p.name)+'" aria-label="Name"></td><td data-l="Initials"><input id="pi_'+p.id+'" data-keep value="'+esc(p.initials||'')+'" style="width:70px" aria-label="Initials"></td><td data-l="Email" class="small">'+esc(p.email||'')+'</td>'+
      '<td data-l="Active"><label class="chk"><input type="checkbox" data-pa="'+p.id+'"'+(p.active?' checked':'')+(p.id===st.me.id?' disabled':'')+'> '+(p.active?'Active':'<b style="color:var(--red)">Inactive</b>')+'</label></td>'+
-     '<td data-l="Admin"><label class="chk"><input type="checkbox" data-pad="'+p.id+'"'+(p.is_admin?' checked':'')+(p.id===st.me.id?' disabled':'')+'> Admin</label></td><td data-l="Report"><label class="chk" title="Can see and download the whole prep (planned and done), cannot change anything"><input type="checkbox" data-prep="'+p.id+'"'+(p.can_report?' checked':'')+'> Report</label></td><td data-l=""><button data-ps="'+p.id+'">Save</button></td></tr>').join('')+'</tbody></table></div></div>';
+     '<td data-l="Admin"><label class="chk"><input type="checkbox" data-pad="'+p.id+'"'+(p.is_admin?' checked':'')+(p.id===st.me.id?' disabled':'')+'> Admin</label></td><td data-l="Report"><label class="chk" title="Can see and download the whole prep (planned and done), cannot change anything"><input type="checkbox" data-prep="'+p.id+'"'+(p.can_report?' checked':'')+'> Report</label></td><td data-l="Cooking"><label class="chk" title="Can open and tick the Cooking section"><input type="checkbox" data-pck="'+p.id+'"'+(p.can_cook?' checked':'')+'> 🔥 Cooking</label></td><td data-l=""><button data-ps="'+p.id+'">Save</button></td></tr>').join('')+'</tbody></table></div></div>';
   const save=async(id,patch)=>{try{await DB.updateProfile(id,patch);toast('Saved.');await refresh()}catch(e){err(e)}};
   main().querySelectorAll('[data-pa]').forEach(c=>c.onchange=()=>save(c.dataset.pa,{active:c.checked}));
   main().querySelectorAll('[data-pad]').forEach(c=>c.onchange=()=>save(c.dataset.pad,{is_admin:c.checked}));
   main().querySelectorAll('[data-prep]').forEach(c=>c.onchange=()=>save(c.dataset.prep,{can_report:c.checked}));
+  main().querySelectorAll('[data-pck]').forEach(c=>c.onchange=()=>save(c.dataset.pck,{can_cook:c.checked}));
   main().querySelectorAll('[data-ps]').forEach(b=>b.onclick=()=>{const id=b.dataset.ps;['pn_','pi_'].forEach(k=>{const el=$('#'+k+id);if(el)delete el.dataset.dirty});save(id,{name:$('#pn_'+id).value.trim(),initials:$('#pi_'+id).value.trim().toUpperCase()})});
   if($('#na'))$('#na').onclick=async()=>{const n=$('#nn').value.trim();if(!n)return;await DB.addDemoProfile(n,$('#ne').value.trim()||n.toLowerCase().replace(/\s+/g,'.')+'@example.com');['nn','ne'].forEach(i=>{$('#'+i).value='';delete $('#'+i).dataset.dirty});await refresh()}}
 

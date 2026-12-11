@@ -87,6 +87,7 @@ async function load(date,silent){let d=null;
 function render(r){const admin=r.name==='admin'&&isAdmin();const day=(admin?r.b:r.a);const date=/^\d{4}-\d{2}-\d{2}$/.test(day||'')?day:planDate();
   cur={date,admin,data:null,at:0};main().innerHTML='<div class="band"><p class="mute">Loading cooking…</p></div>';
   try{const c=JSON.parse(localStorage.getItem(CK(date))||'null');if(c){cur.data=applyQ(c);draw()}}catch(e){}
+  if(admin&&!(st.people&&st.people.length))DB.profiles().then(p=>{st.people=p;if(cur.data)draw()}).catch(()=>{});
   load(date);clearInterval(K.st.cookTimer);K.st.cookTimer=setInterval(()=>{if(!onCookPage()){clearInterval(K.st.cookTimer);return}if(navigator.onLine&&!getQ().length&&!document.activeElement.matches('textarea,input'))load(cur.date,true)},30000)}
 
 const pill=(c,txt)=>'<span style="display:inline-block;background:'+c.bg+';color:'+c.fg+';border-radius:8px;padding:3px 10px;font-weight:800;font-size:13px">'+esc(txt)+'</span>';
@@ -116,7 +117,8 @@ function draw(){const d=cur.data;if(!d)return;const {date,admin}=cur,now=Date.no
         (ok?'<div style="font-size:12px;margin-top:2px">'+(diff?'<b>Brought '+fmtNum(l.done_qty)+' of '+fmtNum(l.qty)+' '+esc(l.unit)+'</b> · ':'')+esc(pName(l.done_by)||'')+' '+hm(l.done_at)+'</div>':'')+'</span>'+
         (l.qty!=null?'<b style="font-size:20px;white-space:nowrap">'+esc(qu(l.qty,l.unit))+'</b>':'')+'</button>'+
         (!isH&&!ok&&l.qty!=null?'<button data-lq="'+l.id+'" aria-label="Brought a different amount" style="flex:none;width:56px;border-radius:12px;font-size:20px;font-weight:900">±</button>':'')+
-        (admin&&!isH?'<select data-lc="'+l.id+'" aria-label="Colour" style="flex:none;width:44px;padding:0;background:'+c.bg+';color:'+c.fg+'">'+Object.entries(CATS).map(([k,v])=>'<option value="'+k+'"'+(k===l.cat?' selected':'')+'>'+v.l+'</option>').join('')+'</select>':'')+'</div>'}}
+        (admin?'<button data-le="'+l.id+'" aria-label="Edit or delete" style="flex:none;width:52px;border-radius:12px;font-size:20px">✎</button>':'')+'</div>'}}
+  if(admin)h+='<div class="row" style="margin-top:10px"><button id="ck_addl">+ Add ingredient</button></div>';
   if(lines.length)h+='<div class="row" style="gap:6px;margin-top:10px">'+Object.values(CATS).map(c=>pill(c,c.l)).join('')+'</div>';
   // ---- 2 · mixes
   const mixes=[...d.mixes].sort((a,b)=>(a.status==='done')-(b.status==='done')||a.sort-b.sort);const mEnd=endMs(date,MIX_END),mLate=now>mEnd&&mixes.some(m=>m.status!=='done');
@@ -124,13 +126,18 @@ function draw(){const d=cur.data;if(!d)return;const {date,admin}=cur,now=Date.no
   h+='<h2 style="margin-top:8px">Cooking mixes <span class="pill'+(mixes.length&&mixes.every(m=>m.status==='done')?' done':'')+'">'+mixes.filter(m=>m.status==='done').length+'/'+mixes.length+'</span></h2><p class="small mute" style="margin-top:0">Core temperature of <b>every tray</b>: at least <b>75 °C</b>, ideally 80 °C.</p>';
   if(!mixes.length)h+='<div class="empty">'+(admin?'No mixes yet – paste them below.':'No mixes for this night yet.')+'</div>';
   for(const m of mixes){const tr=lastTemps(d.temps,m.id),bad=tr.filter(t=>t.temp<75),ok=m.status==='done',next=(tr.reduce((a,t)=>Math.max(a,t.tray),0))+1;
-    h+='<div class="card" style="margin:10px 0;'+(ok?'opacity:.6;':'')+'border:3px solid '+(ok?'#15A34A':bad.length?'#DC2626':'transparent')+'"><div class="row" style="gap:10px;align-items:center"><span style="background:'+CATS.sauce.bg+';color:#fff;font-weight:900;font-size:22px;border-radius:10px;padding:4px 12px">'+esc(m.letter||'·')+'</span><b style="font-size:18px;flex:1">'+esc(m.name)+'</b>'+(ok?'<span class="pill done">✓ Done</span>':'')+'</div>'+
+    h+='<div class="card" style="margin:10px 0;'+(ok?'opacity:.6;':'')+'border:3px solid '+(ok?'#15A34A':bad.length?'#DC2626':'transparent')+'"><div class="row" style="gap:10px;align-items:center"><span style="background:'+CATS.sauce.bg+';color:#fff;font-weight:900;font-size:22px;border-radius:10px;padding:4px 12px">'+esc(m.letter||'·')+'</span><b style="font-size:18px;flex:1">'+esc(m.name)+'</b>'+(ok?'<span class="pill done">✓ Done</span>':'')+(admin?'<button data-me="'+m.id+'" aria-label="Edit or delete" style="min-width:52px;font-size:20px">✎</button>':'')+'</div>'+
       '<table style="margin:8px 0;width:100%"><tbody>'+(m.ingredients||[]).map(i=>'<tr><td style="font-size:16px">'+esc(i.name)+'</td><td class="n" style="font-size:18px"><b>'+fmtNum(i.qty)+' '+esc(i.unit||'')+'</b></td></tr>').join('')+'</tbody></table>'+
       (m.instr?'<div style="font-weight:700;margin-bottom:8px">'+esc(m.instr)+'</div>':'')+
       '<div class="row" style="gap:6px;flex-wrap:wrap">'+tr.map(t=>{const c=tcol(t.temp);return '<button data-tt="'+m.id+'|'+t.tray+'" title="Measure this tray again" style="background:'+c.bg+';color:'+c.fg+';border:0;border-radius:10px;padding:8px 12px;font-weight:800">Tray '+t.tray+' · '+fmtNum(t.temp)+' °C</button>'}).join('')+'</div>'+
       (bad.length?'<div style="color:#DC2626;font-weight:800;margin-top:6px">Under 75 °C: keep cooking, then tap the red tray to measure again.</div>':'')+
       (ok?'<div class="small mute" style="margin-top:6px">'+esc(pName(m.done_by)||'')+' '+hm(m.done_at)+(admin?' · <button class="sm ghost" data-mreopen="'+m.id+'">Reopen</button>':'')+'</div>':
        '<div class="row" style="gap:8px;margin-top:10px"><button data-tt="'+m.id+'|'+next+'" style="flex:1;min-height:58px;font-size:18px;background:#111827;color:#fff;border:0;border-radius:12px">🌡 Tray '+next+' temperature</button>'+(tr.length&&!bad.length?'<button class="go" data-mdone="'+m.id+'" style="flex:1;min-height:58px;font-size:18px">✓ All trays done</button>':'')+'</div>')+'</div>'}
+  if(admin)h+='<div class="row" style="margin-top:10px"><button id="ck_addm">+ Add mix</button></div>';
+  // ---- admin: who can open Cooking
+  if(admin){const ppl=(st.people||[]).filter(p=>p.active&&!p.is_admin);
+    h+='<h2 style="margin-top:30px">🔒 Who can open Cooking</h2><p class="small mute" style="margin-top:0">Only the people ticked here (and admins) see Cooking. Tap a name to give or take away access – e.g. when the cook is off.</p><div class="row" style="gap:6px">'+
+      ppl.map(p=>'<button data-acc="'+p.id+'" class="'+(p.can_cook?'pri':'')+'" style="min-height:44px">'+(p.can_cook?'🔥 ':'')+esc(p.name)+'</button>').join('')+'</div>'}
   // ---- admin: paste the plan
   if(admin)h+='<h2 style="margin-top:30px">Paste the plan for '+esc(dayLabel(date))+'</h2><p class="small mute" style="margin-top:0">Copy from Excel and paste. Night plan columns: <b>Time · Ingredient · Quantity · Instructions</b> (rows without quantity = yellow title rows). Mixes: the title row “C – Dish name”, then ingredient + quantity rows, then the instruction row. Pasting replaces that part of the plan.</p>'+
     '<div class="form" style="grid-template-columns:1fr 1fr;gap:12px"><label>Night plan<textarea id="ck_pl" data-keep rows="8" placeholder="00:15-01:00\tMakhani Sauce\t64kg\tDefrost"></textarea><button id="ck_pl_go" style="margin-top:6px">Replace night plan</button></label>'+
@@ -150,8 +157,11 @@ function draw(){const d=cur.data;if(!d)return;const {date,admin}=cur,now=Date.no
   main().querySelectorAll('[data-mdone]').forEach(b=>b.onclick=()=>{const m=d.mixes.find(x=>x.id===b.dataset.mdone);act({t:'mix',id:m.id,p:{status:'done',done_by:me,done_at:new Date().toISOString()}});toast('✓ '+m.letter+' – '+m.name)});
   main().querySelectorAll('[data-mreopen]').forEach(b=>b.onclick=()=>act({t:'mix',id:b.dataset.mreopen,p:{status:'todo',done_by:null,done_at:null}}));
   if(!admin)return;
-  main().querySelectorAll('[data-lc]').forEach(s=>s.onchange=async()=>{const l=d.lines.find(x=>x.id===s.dataset.lc);l.cat=s.value;draw();
-    try{await DB.cookUpdLine(l.id,{cat:s.value});await DB.cookSetCat(key(l.item),s.value);d.cats[key(l.item)]=s.value;toast('Colour saved – '+l.item+' will get it next time too.')}catch(e){err(e)}});
+  main().querySelectorAll('[data-le]').forEach(b=>b.onclick=()=>lineDialog(d.lines.find(x=>x.id===b.dataset.le)));
+  main().querySelectorAll('[data-me]').forEach(b=>b.onclick=()=>mixDialog(d.mixes.find(x=>x.id===b.dataset.me)));
+  $('#ck_addl').onclick=()=>lineDialog(null);$('#ck_addm').onclick=()=>mixDialog(null);
+  main().querySelectorAll('[data-acc]').forEach(b=>b.onclick=async()=>{const p=st.people.find(x=>x.id===b.dataset.acc);if(!p)return;const on=!p.can_cook;
+    try{await DB.updateProfile(p.id,{can_cook:on});p.can_cook=on;toast(on?'🔥 '+p.name+' can open Cooking.':p.name+' can no longer open Cooking.');draw()}catch(e){err(/can_cook/.test(e.message||'')?new Error('Run 14_cooking_access.sql in Supabase first.'):e)}});
   const prev=(kind)=>{const t=$(kind==='lines'?'#ck_pl':'#ck_mx').value;const rows=kind==='lines'?parsePlan(t,d.cats):parseMixes(t);
     $('#ck_prev').innerHTML=rows.length?'<div class="card" style="margin-top:10px">Will '+(kind==='lines'?'create <b>'+rows.filter(r=>r.kind==='line').length+' ingredients</b> in <b>'+new Set(rows.map(r=>r.slot)).size+' time slots</b>':'create <b>'+rows.length+' mixes</b>: '+rows.map(m=>esc(m.letter)).join(', '))+'.</div>':'';return rows};
   $('#ck_pl').oninput=()=>prev('lines');$('#ck_mx').oninput=()=>prev('mixes');
@@ -160,6 +170,43 @@ function draw(){const d=cur.data;if(!d)return;const {date,admin}=cur,now=Date.no
     if(started&&!btn.dataset.sure){btn.dataset.sure=1;btn.textContent='Ticks already made – tap again to replace';return}
     btn.disabled=true;try{await DB.cookReplace(date,kind==='lines'?rows:[],kind==='mixes'?rows:[],kind);$(kind==='lines'?'#ck_pl':'#ck_mx').value='';$('#ck_prev').innerHTML='';toast(kind==='lines'?'Night plan saved.':'Mixes saved.');load(date)}catch(e){err(e);btn.disabled=false}};
   $('#ck_pl_go').onclick=e=>save('lines',e.target);$('#ck_mx_go').onclick=e=>save('mixes',e.target)}
+
+/* ---------- manager: edit / delete / add ---------- */
+const slotEnd=slot=>{const m=String(slot||'').match(/(\d{1,2})[:.](\d{2})\s*$/);return m?m[1].padStart(2,'0')+':'+m[2]:null};
+function lineDialog(l){const d=cur.data,dlg=$('#dlg'),isNew=!l;l=l||{kind:'line',item:'',qty:null,unit:'kg',instr:'',slot:(d.lines[d.lines.length-1]||{}).slot||'',cat:'veg'};
+  const slots=[...new Set(d.lines.map(x=>x.slot).filter(Boolean))];
+  dlg.innerHTML='<form class="in" method="dialog"><h2 style="margin-top:0">'+(isNew?'Add ingredient':'Edit')+'</h2><div class="form" style="grid-template-columns:1fr">'+
+    '<label>Ingredient (or title)<input id="le_i" value="'+esc(l.item)+'" required></label>'+
+    (l.kind==='header'?'':'<div class="row" style="gap:8px"><label style="flex:1">Quantity<input id="le_q" type="number" inputmode="decimal" step="any" value="'+(l.qty==null?'':l.qty)+'"></label><label style="flex:1">Unit<input id="le_u" value="'+esc(l.unit||'')+'" list="le_ul"></label><datalist id="le_ul"><option>kg</option><option>g</option><option>trays</option><option>pcs</option><option>box</option><option>l</option><option>can</option></datalist></div>'+
+      '<label>Instructions<input id="le_n" value="'+esc(l.instr||'')+'"></label>'+
+      '<label>Colour<select id="le_c">'+Object.entries(CATS).map(([k,v])=>'<option value="'+k+'"'+(k===l.cat?' selected':'')+'>'+v.l+'</option>').join('')+'</select></label>')+
+    '<label>Time slot<input id="le_s" value="'+esc(l.slot||'')+'" list="le_sl" placeholder="01:00-04:00"></label><datalist id="le_sl">'+slots.map(x=>'<option>'+esc(x)+'</option>').join('')+'</datalist></div>'+
+    '<div class="row" style="margin-top:12px"><button class="pri" value="ok">Save</button><button value="cancel" formnovalidate>Cancel</button>'+(isNew?'':'<button type="button" id="le_del" style="margin-left:auto;color:var(--red)">🗑 Delete</button>')+'</div></form>';
+  if(!isNew)dlg.querySelector('#le_del').onclick=async e=>{const b=e.target;if(!b.dataset.sure){b.dataset.sure=1;b.textContent='Sure? Tap again';return}
+    try{await DB.cookDelLine(l.id);dlg.close();toast('Deleted: '+l.item);load(cur.date)}catch(x){err(x)}};
+  dlg.onclose=async()=>{if(dlg.returnValue!=='ok')return;const g=id=>dlg.querySelector(id);const slot=g('#le_s').value.replace(/\s+/g,'');
+    const p={item:g('#le_i').value.trim(),slot,slot_end:slotEnd(slot)};if(!p.item)return;
+    if(l.kind!=='header'){const q=String(g('#le_q').value).replace(',','.');p.qty=q===''?null:parseFloat(q);p.unit=normUnit(g('#le_u').value.trim());p.instr=g('#le_n').value.trim();p.cat=g('#le_c').value}
+    try{if(isNew){p.kind='line';p.sort=d.lines.reduce((a,x)=>Math.max(a,x.sort||0),0)+1;p.date=cur.date;await DB.cookAddLine(p)}else await DB.cookUpdLine(l.id,p);
+      if(p.cat&&p.cat!==l.cat){await DB.cookSetCat(key(p.item),p.cat).catch(()=>{})}
+      toast(isNew?'Added: '+p.item:'Saved: '+p.item);load(cur.date)}catch(x){err(x)}};
+  dlg.returnValue='';dlg.showModal()}
+function mixDialog(m){const d=cur.data,dlg=$('#dlg'),isNew=!m;m=m||{letter:'',name:'',ingredients:[],instr:''};
+  const ing=(m.ingredients||[]).map(i=>i.name+' | '+fmtNum(i.qty)+' '+(i.unit||'')).join('\n');
+  dlg.innerHTML='<form class="in" method="dialog" style="max-height:85vh;overflow:auto"><h2 style="margin-top:0">'+(isNew?'Add mix':'Edit mix')+'</h2><div class="form" style="grid-template-columns:1fr">'+
+    '<div class="row" style="gap:8px"><label style="width:90px">Letter<input id="me_l" value="'+esc(m.letter)+'"></label><label style="flex:1">Dish<input id="me_n" value="'+esc(m.name)+'" required></label></div>'+
+    '<label>Ingredients – one per line: name | quantity unit<textarea id="me_i" rows="6">'+esc(ing)+'</textarea></label>'+
+    '<label>Instructions<textarea id="me_x" rows="3">'+esc(m.instr||'')+'</textarea></label></div>'+
+    '<div class="row" style="margin-top:12px"><button class="pri" value="ok">Save</button><button value="cancel" formnovalidate>Cancel</button>'+(isNew?'':'<button type="button" id="me_del" style="margin-left:auto;color:var(--red)">🗑 Delete</button>')+'</div></form>';
+  if(!isNew)dlg.querySelector('#me_del').onclick=async e=>{const b=e.target;if(!b.dataset.sure){b.dataset.sure=1;b.textContent='Sure? Temperatures go too';return}
+    try{await DB.cookDelMix(m.id);dlg.close();toast('Deleted: '+m.letter+' – '+m.name);load(cur.date)}catch(x){err(x)}};
+  dlg.onclose=async()=>{if(dlg.returnValue!=='ok')return;const g=id=>dlg.querySelector(id);
+    const ingredients=g('#me_i').value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean).map(x=>{const parts=x.split(/\s*[|\t]\s*/);let name=parts[0],q=parts[1]||'';
+      if(parts.length<2){const mm=x.match(/^(.*?)\s+([\d.,]+)\s*([a-zA-Z]*)$/);if(mm){name=mm[1];q=mm[2]+' '+mm[3]}}
+      const qm=q.match(/([\d.,]+)\s*([a-zA-Z]*)/);return {name:name.trim(),qty:qm?parseFloat(qm[1].replace(',','.')):null,unit:qm?normUnit(qm[2]):''}});
+    const p={letter:g('#me_l').value.trim(),name:g('#me_n').value.trim(),ingredients,instr:g('#me_x').value.trim()};if(!p.name)return;
+    try{if(isNew){p.sort=d.mixes.reduce((a,x)=>Math.max(a,x.sort||0),0)+1;p.date=cur.date;await DB.cookAddMix(p)}else await DB.cookUpdMix(m.id,p);toast('Saved: '+p.letter+' – '+p.name);load(cur.date)}catch(x){err(x)}};
+  dlg.returnValue='';dlg.showModal()}
 
 /* ---------- dialogs: big buttons, few taps ---------- */
 function qtyDialog(l){if(!l)return;const dlg=$('#dlg');let v=+l.qty;const step=v>=20?1:v>=5?0.5:v>=1?0.1:1;
