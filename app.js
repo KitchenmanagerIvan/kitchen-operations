@@ -14,8 +14,8 @@ const activePeople=()=>st.people.filter(p=>p.active);
 const isAdmin=()=>!!(st.me&&st.me.is_admin);
 
 /* ---------------- task helpers ---------------- */
-const ACT={cut:'Cut',cook:'Cook',dressing:'Dressing',pcs:'Pcs',task:'Task'};
-const PCS=/^(pcs|pc|uds|ud|stk|x)$/i, CUPS=/^cups?$/i, CK=/(^|\s)cook(?=\s|$)/i, DR=/(^|\s)dressing(?=\s|$)/i;
+const ACT={cut:'Cut',cook:'Cook',dressing:'Dressing',tray:'Trays',assemble:'Assemble',pcs:'Pcs',task:'Task'};
+const PCS=/^(pcs|pc|uds|ud|stk|x)$/i, CUPS=/^cups?$/i, CK=/(^|\s)cook(?=\s|$)/i, TRAY=/^trays?$/i, ASM=/^assembl(e|ing|y)\b/i, DR=/(^|\s)dressing(?=\s|$)/i;
 const act=t=>ACT[t.action]?t.action:'cut';
 const elapsed=t=>(t.segments||[]).reduce((a,s)=>a+((s.e||Date.now())-s.s),0);
 const rate=t=>t.status==='done'&&+t.done_qty>0&&t.minutes>0?t.minutes/+t.done_qty:null;
@@ -312,7 +312,7 @@ function helpAlert(){if(!isAdmin())return;if(!st.helpSeen){st.helpSeen=new Set()
   for(const msg of fresh){try{if('Notification' in window&&Notification.permission==='granted')new Notification('Kitchen Operations',{body:msg})}catch(e){}}}
 // board sections, in the order the manager reads them
 function boardGroups(ts){const cat=ts.filter(t=>t.area==='catering'),pr=ts.filter(t=>t.area!=='catering');
-  return [['catering','🍽 Catering',cat],['dressing','🥗 Dressings',pr.filter(t=>act(t)==='dressing')],['cook','🔥 Cook',pr.filter(t=>act(t)==='cook')],['cut','🔪 Cut',pr.filter(t=>act(t)==='cut')],['other','📦 Pieces & other tasks',pr.filter(t=>!['dressing','cook','cut'].includes(act(t)))]]}
+  return [['catering','🍽 Catering',cat],['dressing','🥗 Dressings',pr.filter(t=>act(t)==='dressing')],['cook','🔥 Cook',pr.filter(t=>act(t)==='cook')],['cut','🔪 Cut',pr.filter(t=>act(t)==='cut')],['tray','🧺 Trays',pr.filter(t=>act(t)==='tray')],['assemble','🥪 Assemble',pr.filter(t=>act(t)==='assemble')],['other','📦 Pieces & other tasks',pr.filter(t=>!['dressing','cook','cut','tray','assemble'].includes(act(t)))]]}
 function adminDone(t){const dlg=$('#dlg'),isT=act(t)==='task',isD=act(t)==='dressing',who=t.worker||t.assignee||'';
   dlg.innerHTML='<form class="in" method="dialog"><h2>Mark as done</h2><p style="margin-top:0"><b>'+esc(t.item)+'</b>'+(isT?'':' · planned '+fmtNum(t.qty)+' '+esc(isD?'cups':t.unit||''))+'</p><div class="form" style="grid-template-columns:1fr">'+
     (isT?'':'<label>'+(isD?'Cups filled':'How much was made? ('+esc(t.unit||'')+')')+'<input type="number" inputmode="decimal" step="any" id="ad_q" value="'+esc(t.qty)+'" required></label>')+
@@ -358,7 +358,7 @@ function renderBoard(){const d=st.day,ar=st.boardArea||'all',ts=ar==='all'?st.ta
       '<div class="scroll" style="padding:0 8px 8px"><table class="stack"><thead><tr><th>Order</th><th>Task</th><th class="n">Qty</th><th>Assigned</th><th>Status</th><th class="n">Started</th><th class="n">Time</th><th class="n">min/unit</th><th></th></tr></thead><tbody>'+g.map(t=>row(t,g)).join('')+'</tbody></table>'+
       (key==='dressing'?'<div class="row" style="margin-top:8px"><a href="#/admin/dressings" class="pill" style="text-decoration:none;padding:8px 14px">Dressing stock ›</a><span class="small mute">Cups filled go into the stock automatically.</span></div>':'')+'</div></details>'}
   if(!ts.length)h+='<div class="empty">No tasks for '+dayLabel(d)+' yet. Paste the prep below.</div>';
-  h+='<h2>Paste the prep</h2><p class="small mute" style="margin-top:0">One task per line: <b>quantity · ingredient · person</b>. Paste from Excel (columns in that order, a unit column is fine), use <b>|</b> between fields, or type it: <i>8 kg Red pepper brunoise Ana</i>. Add <b>cook</b> for cooking tasks (<i>10 kg Red bell pepper cook Ana</i>). No unit or <b>pcs</b> = pieces. <b>cups</b>, the word <b>dressing</b> or a known dressing name = dressing in cups (minimum to fill). Add <b>!</b> for urgent and <b>@10:30</b> for ready-by. Person is optional: full name, first name, last name or initials.</p>'+
+  h+='<h2>Paste the prep</h2><p class="small mute" style="margin-top:0">One task per line: <b>quantity · ingredient · person</b>. Paste from Excel (columns in that order, a unit column is fine), use <b>|</b> between fields, or type it: <i>8 kg Red pepper brunoise Ana</i>. Add <b>cook</b> for cooking tasks (<i>10 kg Red bell pepper cook Ana</i>). Unit <b>trays</b> = Trays (<i>6 trays Lasagna Ben</i>). Start with <b>Assemble</b> = Assemble (<i>40 Assemble panini Max</i>). No unit or <b>pcs</b> = pieces. <b>cups</b>, the word <b>dressing</b> or a known dressing name = dressing in cups (minimum to fill). Add <b>!</b> for urgent and <b>@10:30</b> for ready-by. Person is optional: full name, first name, last name or initials.</p>'+
     '<textarea id="paste" data-keep placeholder="8 kg | Red pepper brunoise | Ana\n5 kg Red onion julienne Ben\n10 kg Red bell pepper cook Chen @10:30 !\n140 Peanut dressing Dara"></textarea><div class="row" style="margin-top:10px"><button class="pri" id="addBtn">Add to '+dayLabel(d)+'</button><span id="addMsg" class="small mute">'+esc(st.addMsg||'')+'</span></div></div>';
   main().innerHTML=h;bindBoard()}
 
@@ -399,7 +399,7 @@ async function reorder(arr){const ch=[];arr.forEach((t,i)=>{if(t.sort!==i+1){ch.
   try{for(const [id,s] of ch)await DB.updateTask(id,{sort:s})}catch(e){err(e)}refresh()}
 async function setType(t,a){if(!t||a===act(t))return;const p={action:a},k=t.item.trim().toLowerCase();
   if(a==='dressing'){p.unit='cups';if(!isDress(k)){st.dress.push(k);DB.setDressingName(k,true).catch(err)}}
-  else{if(act(t)==='dressing'){if(CUPS.test(t.unit||''))p.unit='pcs';st.dress=st.dress.filter(x=>x!==k);DB.setDressingName(k,false).catch(err)}if(a==='pcs'&&!t.unit)p.unit='pcs';if(a==='task')p.unit=''}
+  else{if(act(t)==='dressing'){if(CUPS.test(t.unit||''))p.unit='pcs';st.dress=st.dress.filter(x=>x!==k);DB.setDressingName(k,false).catch(err)}if(a==='pcs'&&!t.unit)p.unit='pcs';if(a==='tray'&&(!t.unit||PCS.test(t.unit)))p.unit='trays';if(a==='assemble'&&!t.unit)p.unit='pcs';if(a==='task')p.unit=''}
   await upd(t.id,p)}
 
 /* paste parser – same rules as the first Prep Tracker */
@@ -422,6 +422,7 @@ function parseLine(l){let qty=0,unit='',item='',who='',nt='',action='',urgent=fa
     for(const p of activePeople())for(const k of keys(p))if(low.endsWith(' '+k)&&(!hit||k.length>hit.k.length))hit={p,k};
     if(hit){who=hit.p.name;item=item.slice(0,-hit.k.length).trim()}}
   item=item.replace(/\s+/g,' ').trim();
+  if(!action&&TRAY.test(unit))action='tray';if(!action&&ASM.test(item))action='assemble';
   if(!action){if(CUPS.test(unit)||DR.test(item)||(!unit&&isDress(item)))action='dressing';else if(!qty&&!unit)action='task';else if(!unit||PCS.test(unit))action='pcs';else action='cut'}
   if(action==='dressing')unit='cups';else if(action==='pcs'&&!unit)unit='pcs';
   return {qty,unit,item,who,nt,action,urgent,ready}}

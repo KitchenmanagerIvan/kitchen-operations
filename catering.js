@@ -168,7 +168,7 @@ async function makeTasks(e,R){const dlg=$('#dlg'),items=(e.items||[]).filter(i=>
     try{const ex=await DB.tasks(e.date);base=Math.max(0,...ex.map(t=>t.sort||0))}catch(x){}
     const common={date:e.date,assignee:who,area:'catering',ready_by:e.ready_time||null,note:'Catering: '+e.company};const ins=[];
     if($('#mk_i').checked)for(const g of ing)ins.push({...common,sort:++base,item:g.name+' ('+e.company+')',qty:Math.round(g.q*100)/100,unit:g.unit,action:'cut'});
-    if($('#mk_a').checked)for(const it of items)ins.push({...common,sort:++base,item:'Assemble '+R(it.recipe_id).name+' ('+e.company+')',qty:it.portions,unit:'pcs',action:'pcs'});
+    if($('#mk_a').checked)for(const it of items)ins.push({...common,sort:++base,item:'Assemble '+R(it.recipe_id).name+' ('+e.company+')',qty:it.portions,unit:'pcs',action:'assemble'});
     if(!ins.length)return;try{const nw=await DB.insertTasks(ins);DB.notify({kind:'tasks',mode:'new',task_ids:nw.map(t=>t.id)});toast(ins.length+' catering tasks created for '+dayLabel(e.date)+'.')}catch(x){err(x)}};
   dlg.returnValue='';dlg.showModal()}
 
