@@ -70,13 +70,14 @@ Deno.serve(async (req) => {
     if (!me.is_admin) return json({ error: "Only admins can send prep." }, 403);
     const ids: string[] = (body.task_ids || []).slice(0, 500);
     if (!ids.length) return json({ message: "No tasks." });
-    const { data: ts } = await db.from("tasks").select("id,date,item,qty,unit,action,assignee,worker,status,deleted_at").in("id", ids);
+    const { data: ts } = await db.from("tasks").select("id,date,item,qty,unit,action,assignee,worker,team,status,deleted_at").in("id", ids);
     const today = kitchenToday();
     const per = new Map<string, any[]>();
     for (const t of ts || []) {
       if (t.deleted_at || t.status === "done" || t.date < today) continue;  // nothing for old or finished work
-      const who = t.worker || t.assignee;
-      for (const id of who ? [who] : operators) { if (id === me.id) continue; if (!per.has(id)) per.set(id, []); per.get(id)!.push(t); }
+      // done by → that person; shared with a team → everyone in it; assigned → that person; open → all operators
+      const who: string[] = t.worker ? [t.worker] : (t.team && t.team.length ? t.team : (t.assignee ? [t.assignee] : operators));
+      for (const id of who) { if (id === me.id) continue; if (!per.has(id)) per.set(id, []); per.get(id)!.push(t); }
     }
     for (const [id, list] of per) {
       const days = [...new Set(list.map((t) => t.date))].sort();
