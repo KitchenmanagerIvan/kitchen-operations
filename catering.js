@@ -41,17 +41,17 @@ async function fileUrl(path){if(!path)return'';try{return await DB.photoUrl(path
 
 function render(r){
   if(r.name==='print')return r.a==='event'?printEvent(r.b):printSheets([{rid:r.a,portions:num(r.b)||1}],null);
-  if(r.name==='catering')return renderList(false);
+  if(r.name==='catering')return renderList(false,false,r.a);
   if(r.a==='recipe')return renderRecipe(r.b);
   if(r.a==='cevent')return renderEvent(r.b);
-  return renderList(true)}
+  return renderList(true,false,r.b)}
 
 /* ---------- list: caterings grouped by day + company, and recipes ---------- */
-async function renderList(admin,silent){admin=admin&&isAdmin();if(!silent)main().innerHTML='<div class="band"><p class="mute">Loading catering…</p></div>';const y=window.scrollY;
-  let rs=[],es=[];try{[rs,es]=await Promise.all([recipes(true),DB.cEvents(addDays(today(),-1),addDays(today(),30))])}catch(e){main().innerHTML='<div class="band"><div class="empty">Could not load catering: '+esc(e.message)+(admin?'. Did you run 08_catering.sql in Supabase?':'')+'</div></div>';return}
+async function renderList(admin,silent,day){admin=admin&&isAdmin();const base=admin?'#/admin/catering/':'#/catering/';const all=day==='all';day=all?'':(/^\d{4}-\d{2}-\d{2}$/.test(day||'')?day:today());K.st.catLast=base+(all?'all':day);if(!silent)main().innerHTML='<div class="band"><p class="mute">Loading catering…</p></div>';const y=window.scrollY;
+  let rs=[],es=[];try{[rs,es]=await Promise.all([recipes(true),DB.cEvents(day&&day<addDays(today(),-1)?day:addDays(today(),-1),day&&day>addDays(today(),30)?day:addDays(today(),30))])}catch(e){main().innerHTML='<div class="band"><div class="empty">Could not load catering: '+esc(e.message)+(admin?'. Did you run 08_catering.sql in Supabase?':'')+'</div></div>';return}
   const R=id=>rs.find(x=>x.id===id),t=today();
   // progress of each catering = its prep tasks (admin sees all of them)
-  const tk={};if(admin){for(const d of [...new Set(es.map(e=>e.date))]){try{tk[d]=(await DB.tasks(d)).filter(x=>x.area==='catering')}catch(x){tk[d]=[]}}}
+  const tk={};if(admin){for(const d of [...new Set(es.filter(e=>all?e.date>=t:e.date===day).map(e=>e.date))]){try{tk[d]=(await DB.tasks(d)).filter(x=>x.area==='catering')}catch(x){tk[d]=[]}}}
   const tasksOf=e=>(tk[e.date]||[]).filter(x=>String(x.note||'').startsWith('Catering: '+e.company));
   const progress=e=>{const ts=tasksOf(e);if(!admin)return'';if(!ts.length)return '<div class="card" style="margin:8px 0 0;padding:8px 12px"><span class="pill">No prep tasks yet</span> <span class="small mute">Tap 📋 Prep tasks.</span></div>';
     const n=ts.length,dn=ts.filter(x=>x.status==='done').length,run=ts.filter(x=>x.status==='doing'||x.status==='paused'),open=ts.filter(x=>x.status==='todo'&&!x.assignee&&!x.worker).length,help=ts.filter(x=>x.help_status==='open'&&x.status!=='done');
@@ -62,13 +62,22 @@ async function renderList(admin,silent){admin=admin&&isAdmin();if(!silent)main()
       '<div class="bar" style="height:10px;margin:6px 0"><span style="width:'+dn/n*100+'%;background:var(--green)"></span><span style="width:'+run.length/n*100+'%;background:var(--amber)"></span></div>'+
       (run.length?'<div class="small">Now: '+run.map(x=>esc(K.pName(x.worker))+' – '+esc(x.item.replace(' ('+e.company+')',''))).join(' · ')+'</div>':'')+
       (who.length?'<div class="small mute">Team: '+esc(who.join(', '))+'</div>':'')+'</div>'};
+  // done caterings go to the bottom, the next ones to do on top
+  const rank=e=>{const ts=tasksOf(e);if(admin&&ts.length&&ts.every(x=>x.status==='done'))return 2;if(admin&&ts.some(x=>x.status!=='todo'))return 0;return 1};
+  const byWhen=(a,b)=>rank(a)-rank(b)||String(a.ready_time||'99').localeCompare(String(b.ready_time||'99'))||a.company.localeCompare(b.company);
+  const counts={};for(const e of es)counts[e.date]=(counts[e.date]||0)+1;
+  const strip=Object.keys(counts).filter(d=>d>=t).sort().slice(0,14);
+  const nav='<div class="dayer" style="margin-top:10px">'+(all?'<span></span><b>Next 30 days</b><span></span>':'<button data-cday="'+addDays(day,-1)+'" aria-label="Previous day">‹</button><b>'+(day===t?'Today · ':'')+dayLabel(day)+'</b><button data-cday="'+addDays(day,1)+'" aria-label="Next day">›</button>')+'</div>'+
+    '<div class="row" style="gap:6px;margin:8px 0 4px;flex-wrap:wrap">'+(all||day!==t?'<button class="sm" data-cday="'+t+'">Today</button>':'')+strip.map(d=>'<button class="sm'+(d===day?' pri':'')+'" data-cday="'+d+'">'+esc(dayLabel(d))+' · '+counts[d]+'</button>').join('')+(all?'':'<button class="sm ghost" data-cday="all">📅 All next 30 days</button>')+'</div>';
+  es=(all?es.filter(e=>e.date>=t):es.filter(e=>e.date===day)).sort((a,b)=>a.date.localeCompare(b.date)||byWhen(a,b));
   let h='<div class="band"><div class="row between"><h1>🍽 Catering</h1>'+(admin?'<div class="row"><button id="rc_new_top">+ New recipe</button><button class="pri" id="ce_new">+ New catering</button></div>':'')+'</div>';
-  if(!es.length)h+='<div class="empty">No caterings planned.</div>';
+  h+=nav;if(!es.length)h+='<div class="empty">No caterings '+(all?'in the next 30 days':'on '+esc(dayLabel(day)))+'.</div>';
   const days=[...new Set(es.map(e=>e.date))];
   for(const d of days){const dayEs=es.filter(e=>e.date===d);
-    h+='<div class="sec" style="margin-top:22px">'+(d===t?'Today · ':'')+dayLabel(d)+' · '+dayEs.length+' catering'+(dayEs.length>1?'s':'')+'</div><div class="rail">'+dayEs.map(e=>{
+    const dn=admin?dayEs.filter(e=>rank(e)===2).length:0;
+    h+='<div class="sec" style="margin-top:22px">'+(d===t?'Today · ':'')+dayLabel(d)+' · '+dayEs.length+' catering'+(dayEs.length>1?'s':'')+(dn?' · '+dn+' done':'')+'</div><div class="rail">'+dayEs.map(e=>{
       const items=(e.items||[]).filter(i=>R(i.recipe_id));
-      return '<article class="tk"><div><h3>'+esc(e.company)+'</h3><div class="meta"><span class="pill'+(d===t?' soon':'')+'">⏰ Ready by '+esc(when(e))+'</span>'+(e.offer?'<button class="sm ghost" data-of="'+esc(e.offer)+'" style="min-height:32px">📎 '+esc(e.offer_name||'Offer')+'</button>':'')+'</div>'+
+      return '<article class="tk"'+(rank(e)===2?' style="opacity:.6"':'')+'><div><h3>'+esc(e.company)+'</h3><div class="meta"><span class="pill'+(d===t?' soon':'')+'">⏰ Ready by '+esc(when(e))+'</span>'+(e.offer?'<button class="sm ghost" data-of="'+esc(e.offer)+'" style="min-height:32px">📎 '+esc(e.offer_name||'Offer')+'</button>':'')+'</div>'+
         (e.note?'<div class="mute small" style="margin-top:4px">'+esc(e.note)+'</div>':'')+
         progress(e)+'<ul style="margin:8px 0 0;padding-left:18px">'+items.map(i=>'<li><b>'+esc(R(i.recipe_id).name)+'</b> × '+fmtNum(i.portions)+' <button class="sm ghost" style="min-height:30px;padding:0 6px" data-pr="'+i.recipe_id+'/'+i.portions+'/'+e.id+'">🖨</button></li>').join('')+'</ul></div>'+
         '<div class="qty">'+fmtNum(items.reduce((a,i)=>a+i.portions,0))+'<span class="sub">portions</span></div>'+
@@ -81,6 +90,7 @@ async function renderList(admin,silent){admin=admin&&isAdmin();if(!silent)main()
   main().querySelectorAll('[data-pr]').forEach(b=>b.onclick=()=>go('#/print/'+b.dataset.pr));
   main().querySelectorAll('[data-pe]').forEach(b=>b.onclick=()=>go('#/print/event/'+b.dataset.pe));
   main().querySelectorAll('[data-pv]').forEach(b=>b.onclick=()=>go('#/print/'+b.dataset.pv+'/1'));
+  main().querySelectorAll('[data-cday]').forEach(b=>b.onclick=()=>go(base+b.dataset.cday));
   if(!admin)return;
   $('#ce_new').onclick=()=>go('#/admin/cevent/new');$('#rc_new').onclick=$('#rc_new_top').onclick=()=>{back=null;go('#/admin/recipe/new')};
   main().querySelectorAll('[data-ed]').forEach(b=>b.onclick=()=>go('#/admin/recipe/'+b.dataset.ed));
@@ -90,7 +100,7 @@ async function renderList(admin,silent){admin=admin&&isAdmin();if(!silent)main()
   main().querySelectorAll('[data-as]').forEach(b=>b.onclick=()=>assignTasks(es.find(e=>e.id===b.dataset.as)));
   main().querySelectorAll('[data-bd]').forEach(b=>b.onclick=()=>{K.st.boardArea='catering';go('#/admin/day/'+b.dataset.bd)});
   // live: refresh the progress every 30 s while this page is open
-  clearTimeout(K.st.catTimer);K.st.catTimer=setTimeout(()=>{if(location.hash==='#/admin/catering'&&!document.querySelector('dialog[open]'))renderList(true,true)},30000)}
+  clearTimeout(K.st.catTimer);K.st.catTimer=setTimeout(()=>{if(location.hash.startsWith('#/admin/catering')&&!document.querySelector('dialog[open]'))renderList(true,true,K.route().b)},30000)}
 
 /* ---------- give the catering tasks to one or several people ---------- */
 async function assignTasks(e){const dlg=$('#dlg');let ts=[];
@@ -135,7 +145,7 @@ async function renderEvent(id){main().innerHTML='<div class="band"><p class="mut
   if(!ev||ev._for!==id){let e=null;if(id!=='new'){const es=await DB.cEvents('2000-01-01','2100-01-01').catch(()=>[]);e=es.find(x=>x.id===id)}
     ev=e?JSON.parse(JSON.stringify(e)):{company:'',date:addDays(today(),1),ready_time:'11:00',offer:null,offer_name:null,note:'',items:[{recipe_id:'',portions:''}]};ev._for=id}
   const opts=sel=>'<option value="">Choose recipe…</option>'+rs.map(x=>'<option value="'+x.id+'"'+(x.id===sel?' selected':'')+'>'+esc(x.name)+'</option>').join('');
-  main().innerHTML='<div class="band"><p class="small"><a href="#/admin/catering">‹ Catering</a></p><h1>'+(id==='new'?'New catering':'Edit catering')+'</h1>'+
+  main().innerHTML='<div class="band"><p class="small"><a href="'+(K.st.catLast&&K.st.catLast.startsWith('#/admin')?K.st.catLast:'#/admin/catering')+'">‹ Catering</a></p><h1>'+(id==='new'?'New catering':'Edit catering')+'</h1>'+
    '<div class="form"><label class="wide">Company (where it goes)<input id="ev_c" value="'+esc(ev.company)+'" placeholder="e.g. Allianz – 3rd floor"></label><label>Ready on (day)<input type="date" id="ev_d" value="'+esc(ev.date)+'"></label><label>Ready by (time)<input type="time" id="ev_t" value="'+esc(ev.ready_time||'')+'"></label><label class="wide">Note<input id="ev_n" value="'+esc(ev.note||'')+'" placeholder="Delivery address, contact, special requests…"></label></div>'+
    '<h2>Offer</h2><div class="row">'+(ev.offer?'<span class="pill">📎 '+esc(ev.offer_name||'Offer')+'</span><button id="ev_rmo" class="ghost">Remove</button>':'')+'<label><span class="pill" style="padding:10px 14px;font-size:15px;cursor:pointer">'+(ev.offer?'Replace offer':'📎 Attach offer (PDF or photo)')+'</span><input type="file" id="ev_o" accept="application/pdf,image/*" hidden></label><span id="ev_om" class="small mute"></span></div>'+
    '<h2>What to make</h2>'+(rs.length?'':'<p class="mute">First create the recipes (Catering → + New recipe).</p>')+
@@ -152,7 +162,7 @@ async function renderEvent(id){main().innerHTML='<div class="band"><p class="mut
     try{ev.offer=await DB.uploadFile('offers',f);ev.offer_name=f.name;renderEvent(id)}catch(x){$('#ev_om').textContent='Upload failed: '+x.message}};
   $('#ev_s').onclick=async()=>{sync();const items=ev.items.filter(i=>i.recipe_id&&num(i.portions)>0).map(i=>({recipe_id:i.recipe_id,portions:num(i.portions)}));
     if(!ev.company.trim()||!ev.date){toast('Write the company and the day.');return}if(!items.length){toast('Add at least one dish with portions.');return}
-    try{await DB.saveEvent({id:id==='new'?undefined:id,company:ev.company.trim(),date:ev.date,ready_time:ev.ready_time,offer:ev.offer,offer_name:ev.offer_name,note:ev.note.trim()},items);ev=null;toast('Catering saved.');go('#/admin/catering')}catch(e){err(e)}}}
+    try{await DB.saveEvent({id:id==='new'?undefined:id,company:ev.company.trim(),date:ev.date,ready_time:ev.ready_time,offer:ev.offer,offer_name:ev.offer_name,note:ev.note.trim()},items);const dd=ev.date;ev=null;toast('Catering saved.');go('#/admin/catering/'+dd)}catch(e){err(e)}}}
 
 /* ---------- catering → prep tasks (shown in the person's "Catering" section) ---------- */
 async function makeTasks(e,R){const dlg=$('#dlg'),items=(e.items||[]).filter(i=>R(i.recipe_id));const people=await team();
@@ -178,7 +188,7 @@ async function renderRecipe(id){main().innerHTML='<div class="band"><p class="mu
   if(!draft||draft._for!==id){const rs=await recipes(true).catch(()=>[]);const x=id==='new'?null:rs.find(r=>r.id===id);
     draft=x?JSON.parse(JSON.stringify(x)):{name:'',photo:null,ingredients:[],allergens:[],tags:[],instructions:''};draft._for=id}
   const d=draft,src=await fileUrl(d.photo);
-  main().innerHTML='<div class="band"><p class="small"><a href="'+(back||'#/admin/catering')+'">‹ '+(back?'Back to the catering':'Catering')+'</a></p><h1>'+(id==='new'?'New recipe':'Edit recipe')+'</h1>'+
+  main().innerHTML='<div class="band"><p class="small"><a href="'+(back||K.st.catLast||'#/admin/catering')+'">‹ '+(back?'Back to the catering':'Catering')+'</a></p><h1>'+(id==='new'?'New recipe':'Edit recipe')+'</h1>'+
    '<div class="form"><label class="wide">Name<input id="re_n" value="'+esc(d.name)+'" placeholder="e.g. Mediterranean Lentil Bowl"></label></div>'+
    '<h2>Ingredients <span class="small mute">per portion</span></h2>'+
    '<p class="small mute" style="margin-top:0">In Apicbase select the ingredient table of the recipe, copy it and paste it here. That’s all.</p>'+

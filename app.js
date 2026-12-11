@@ -707,7 +707,7 @@ function catering(r,tries){if(!(C.FEATURES&&C.FEATURES.catering)){main().innerHT
     main().innerHTML='<div class="band"><div class="empty">Catering could not load. Check the internet and refresh.</div></div>';return}
   try{return window.PrepCatering.render(r)}catch(e){console.error(e);main().innerHTML='<div class="band"><div class="empty">Catering could not open: '+esc(e.message)+'</div></div>'}}
 window.PrepApp={state:st,parseLine};
-window.PrepCore={st,DB,C,U,esc,fmtNum,hm,dayLabel,addDays,today,go,render,refresh,toast,err,banner,isAdmin,activePeople,pName,main,$,compress,act,ACT};
+window.PrepCore={route,st,DB,C,U,esc,fmtNum,hm,dayLabel,addDays,today,go,render,refresh,toast,err,banner,isAdmin,activePeople,pName,main,$,compress,act,ACT};
 document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('[data-rcp]');if(!b)return;e.preventDefault();e.stopPropagation();const t=st.tasks.find(x=>x.id===b.dataset.rcp);if(t&&window.PrepCatering)window.PrepCatering.openFor(t)},true);
 })();
 
