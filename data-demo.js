@@ -1,16 +1,19 @@
 // DEMO data layer: fake kitchen, saved in this browser only. Same functions as data-supabase.js.
 (function(){
-const KEY='kitchenOps.demo.v2';
+const KEY='kitchenOps.demo.v7';
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 const clone=o=>JSON.parse(JSON.stringify(o));
 let S=null, me=null; const subs=new Set();
 const store={get(){try{return localStorage.getItem(KEY)}catch(e){return null}},set(v){try{localStorage.setItem(KEY,v)}catch(e){}},del(){try{localStorage.removeItem(KEY)}catch(e){}}};
 const save=()=>store.set(JSON.stringify(S));
-const emit=()=>{save();subs.forEach(f=>{try{f()}catch(e){console.warn(e)}})};
+const dK=n=>{const s=String(n||'').toLowerCase().replace(/\s+/g,' ').trim();const b=s.replace(/\bdressings?\b/g,' ').replace(/\s+/g,' ').trim()||s;return (S.alias||{})[b]||b};
+const syncMoves=()=>{if(!S.moves)S.moves=[];for(const t of S.tasks){const i=S.moves.findIndex(m=>m.task_id===t.id);const want=t.action==='dressing'&&t.status==='done'&&!t.deleted_at&&+t.done_qty>0;
+  if(want){const m={id:i>=0?S.moves[i].id:uid(),date:t.date,name:dK(t.item),label:t.item.trim(),kind:'produced',qty:+t.done_qty,task_id:t.id,created_at:i>=0?S.moves[i].created_at:(t.finished_at||new Date().toISOString())};if(i>=0)S.moves[i]=m;else S.moves.push(m)}else if(i>=0)S.moves.splice(i,1)}};
+const emit=()=>{syncMoves();save();subs.forEach(f=>{try{f()}catch(e){console.warn(e)}})};
 
 function seed(){
   const U=window.PrepUtil, today=U.workDay(), y=U.addDays(today,-1), t2=U.addDays(today,1);
-  const P=[['Iván Demo','ID',true],['Ana Lima','AL'],['Ben Oslo','BO'],['Chen Tokyo','CT'],['Dara Cairo','DC'],['Eli Rome','ER']];
+  const P=[['Iván Demo','ID',true],['Ana Lima','AL'],['Ben Oslo','BO'],['Chen Tokyo','CT'],['Dara Cairo','DC'],['Eli Rome','ER'],['Max Catering','MX']];
   const profiles=P.map(([name,initials,admin],i)=>({id:'u'+i,email:name.split(' ')[0].toLowerCase()+'@example.com',name,initials,is_admin:!!admin,active:true}));
   profiles.push({id:'u9',email:'new.person@example.com',name:'new.person',initials:'',is_admin:false,active:false});
   const t=(date,sort,item,qty,unit,action,assignee,extra)=>Object.assign({id:uid(),date,sort,item,qty,unit,action,assignee:assignee||null,worker:null,partner:null,partner_status:null,status:'todo',segments:[],started_at:null,finished_at:null,minutes:null,done_qty:null,note:'',op_note:'',photos:[],urgent:false,ready_by:null,recurring_id:null,deleted_at:null,synced:null,sync_error:null,notion_date:null,help_status:null,help_note:'',help_at:null,helper:null,created_at:new Date().toISOString()},extra||{});
@@ -39,7 +42,10 @@ function seed(){
     recurring:[],
     messages:[{id:uid(),body:'New menu starts Friday – check the new dressing labels.',show_until:U.addDays(today,3),created_at:new Date().toISOString(),created_by:'u0'}],
     handovers:[{id:uid(),date:y,body:'Peanut dressing bags are on the 2nd shelf of KH2. Slicer blade is blunt – use slicer 2.',author:'u2',created_at:iso(now-9*60*min)}],
-    dressing_names:['caesar dressing','peanut dressing','honey mustard dressing']};
+    recipes:[{id:'rc1',name:'Panini Prosciutto & Mozzarella',photo:null,ingredients:[{name:'Panini',code:'Pier 7',tool:'',net:80,gross:80,unit:'g'},{name:'Prosciutto cotto',code:'BB000470',tool:'',net:35,gross:35,unit:'g'},{name:'Mozzarella Solid',code:'BB000368',tool:'',net:40,gross:40,unit:'g'},{name:'Regular tomatoes',code:'BB000510',tool:'',net:30,gross:31.58,unit:'g'},{name:'Basil',code:'BB000045',tool:'',net:2,gross:2,unit:'g'}],allergens:['Gluten','Milk or lactose'],tags:[],instructions:'Slice the panini in half. Layer prosciutto, mozzarella, tomato slices and basil. Close, press lightly and wrap in paper. Keep chilled until dispatch.',deleted_at:null,created_at:new Date().toISOString()}],
+    cevents:[{id:'ce1',company:'Allianz Arena offices',date:today,ready_time:'11:30',offer:null,offer_name:null,note:'Deliver to 3rd floor reception',created_at:new Date().toISOString(),items:[{id:'ci1',event_id:'ce1',recipe_id:'rc1',portions:40,sort:0}]},{id:'ce2',company:'BMW Welt team event',date:today,ready_time:'14:00',offer:null,offer_name:null,note:'',created_at:new Date().toISOString(),items:[{id:'ci2',event_id:'ce2',recipe_id:'rc1',portions:15,sort:0}]}],
+    dressing_names:['caesar dressing','peanut dressing','honey mustard dressing'],
+    moves:[{id:uid(),date:U.addDays(today,-2),name:'caesar dressing',label:'Caesar dressing',kind:'count',qty:40,task_id:null,created_at:iso(now-3000*min)},{id:uid(),date:y,name:'caesar dressing',label:'Caesar dressing',kind:'used',qty:20,task_id:null,created_at:iso(now-1200*min)}]};
 }
 
 window.PrepDB={
@@ -78,6 +84,24 @@ window.PrepDB={
   async addHandover(body,date){S.handovers.push({id:uid(),date,body,author:me&&me.id,created_at:new Date().toISOString()});emit()},
   async dressingNames(){return clone(S.dressing_names)},
   async setDressingName(name,on){name=name.trim().toLowerCase();S.dressing_names=S.dressing_names.filter(n=>n!==name);if(on)S.dressing_names.push(name);save()},
+  async dressingMoves(){syncMoves();return clone(S.moves).sort((a,b)=>a.date.localeCompare(b.date)||a.created_at.localeCompare(b.created_at))},
+  async addMoves(rows){for(const r of rows)S.moves.push(Object.assign({id:uid(),task_id:null,created_at:new Date().toISOString()},r));emit()},
+  async deleteMove(id){S.moves=S.moves.filter(m=>m.id!==id);emit()},
+  async setConsumption(date,rows){S.moves=S.moves.filter(m=>!(m.kind==='used'&&m.date===date));return this.addMoves(rows)},
+  async dressingLabels(){syncMoves();const m={};for(const x of [...S.moves].sort((a,b)=>a.created_at.localeCompare(b.created_at)))if(!x.name.startsWith('__'))m[x.name]=x.label;for(const n of S.dressing_names)if(!m[n])m[n]=n.replace(/\b\w/g,c=>c.toUpperCase());return Object.entries(m).map(([name,label])=>({name,label})).sort((a,b)=>a.label.localeCompare(b.label))},
+  async countDressing(label,qty,date,add){syncMoves();const n=dK(label);if(add){const pv=[...S.moves].reverse().find(m=>m.name===n&&m.kind==='count'&&m.date===date);if(pv){pv.qty=+pv.qty+qty;emit();return pv.expected}}const ms=[...S.moves].sort((a,b)=>a.date.localeCompare(b.date)||a.created_at.localeCompare(b.created_at));let v=0;for(const x of ms){if(x.name!==n||x.date>date)continue;if(x.kind==='count')v=+x.qty;else if(x.kind==='produced')v+=+x.qty;else v-=+x.qty}
+    S.moves.push({id:uid(),date,name:n,label:label.trim(),kind:'count',qty,expected:v,task_id:null,created_at:new Date().toISOString()});emit();return v},
+  async countedToday(){const t=window.PrepUtil.workDay();const m={};for(const x of S.moves)if(x.kind==='count'&&x.date===t)m[x.name]={name:x.name,qty:x.qty,at:x.created_at};return Object.values(m)},
+  async dressingAliases(){return clone(S.alias||{})},
+  async mergeDressing(f,i){f=dK(f);i=dK(i);S.alias=S.alias||{};S.alias[f]=i;for(const k in S.alias)if(S.alias[k]===f)S.alias[k]=i;const lab=([...S.moves].reverse().find(m=>m.name===i)||{}).label;for(const m of S.moves)if(m.name===f){m.name=i;if(lab)m.label=lab}emit()},
+  async replaceUsed(date,rows){const n=rows.map(r=>r.name);S.moves=S.moves.filter(m=>!(m.kind==='used'&&m.date===date&&n.includes(m.name)));return this.addMoves(rows)},
+  async recipes(){return clone((S.recipes||[]).filter(r=>!r.deleted_at)).sort((a,b)=>a.name.localeCompare(b.name))},
+  async saveRecipe(r){S.recipes=S.recipes||[];if(r.id){const i=S.recipes.findIndex(x=>x.id===r.id);S.recipes[i]=Object.assign(S.recipes[i],r)}else{r=Object.assign({id:uid(),created_at:new Date().toISOString(),deleted_at:null},r);S.recipes.push(r)}emit();return clone(S.recipes.find(x=>x.id===r.id))},
+  async deleteRecipe(id){const r=S.recipes.find(x=>x.id===id);if(r)r.deleted_at=new Date().toISOString();emit()},
+  async cEvents(from,to){S.cevents=S.cevents||[];return clone(S.cevents.filter(e=>e.date>=from&&e.date<=to)).sort((a,b)=>a.date.localeCompare(b.date)||(a.ready_time||'99').localeCompare(b.ready_time||'99'))},
+  async saveEvent(ev,items){S.cevents=S.cevents||[];let e=ev.id&&S.cevents.find(x=>x.id===ev.id);if(!e){e={id:uid(),created_at:new Date().toISOString()};S.cevents.push(e)}Object.assign(e,ev,{id:e.id,items:items.map((it,k)=>({id:uid(),event_id:e.id,recipe_id:it.recipe_id,portions:it.portions,sort:k}))});emit();return e.id},
+  async deleteEvent(id){S.cevents=(S.cevents||[]).filter(e=>e.id!==id);emit()},
+  async uploadFile(folder,file){return await new Promise((ok,bad)=>{const r=new FileReader();r.onload=()=>ok(r.result);r.onerror=bad;r.readAsDataURL(file)})},
   async uploadPhoto(taskId,blob){return await new Promise((ok,bad)=>{const r=new FileReader();r.onload=()=>ok(r.result);r.onerror=bad;r.readAsDataURL(blob)})},
   async photoUrl(path){return path},
   async notify(){return {message:'demo'}},

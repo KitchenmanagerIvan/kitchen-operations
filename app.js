@@ -21,7 +21,7 @@ const elapsed=t=>(t.segments||[]).reduce((a,s)=>a+((s.e||Date.now())-s.s),0);
 const rate=t=>t.status==='done'&&+t.done_qty>0&&t.minutes>0?t.minutes/+t.done_qty:null;
 const tag=t=>'<span class="tag '+act(t)+'">'+ACT[act(t)]+'</span>';
 const qtyTxt=t=>act(t)==='task'?'':act(t)==='dressing'?fmtNum(t.qty)+' cups':fmtNum(t.qty)+' '+esc(t.unit||'');
-const isDress=n=>st.dress.includes(String(n||'').trim().toLowerCase());
+const isDress=n=>{const l=String(n||'').trim().toLowerCase();return st.dress.includes(l)||st.dress.includes(dKey(l))};
 const inTeam=t=>(t.team||[]).includes(st.me.id);
 const teamTxt=t=>(t.team||[]).length>1?t.team.map(id=>pName(id).split(' ')[0]).filter(Boolean).join(' + '):'';
 const mine=t=>t.assignee===st.me.id||inTeam(t)||t.worker===st.me.id||(t.partner===st.me.id&&t.partner_status==='accepted');
@@ -450,7 +450,9 @@ function taskDialog(t,rec){const dlg=$('#dlg');const isNew=!t;t=t||{item:'',qty:
   dlg.returnValue='';dlg.showModal();setTimeout(()=>$('#f_item').focus(),30)}
 
 /* ---------------- dressing stock ---------------- */
-const dKey=n=>String(n||'').trim().toLowerCase().replace(/\s+/g,' ');
+// one name per dressing: "Peanut dressing" = "Peanut"; plus the manager's merges (same rule as dressing_key() in Supabase)
+const dBase=n=>{const s=String(n||'').toLowerCase().replace(/\s+/g,' ').trim();return s.replace(/\bdressings?\b/g,' ').replace(/\s+/g,' ').trim()||s};
+const dKey=n=>{const b=dBase(n);return (st.dAlias||{})[b]||b};
 function stockCalc(moves,name,upto){let v=0;for(const m of moves){if(m.name!==name||m.date>upto)continue;if(m.kind==='count')v=+m.qty;else if(m.kind==='produced')v+=+m.qty;else v-=+m.qty}return v}
 function parseNeeds(txt){const out=[];for(let l of txt.split(/\r?\n/)){l=l.trim();if(!l)continue;let q=null,n='';
   let m=l.match(/^([\d.,]+)\s*(?:cups?|pcs|x)?\s+(.+)$/i);if(m){q=parseFloat(m[1].replace(',','.'));n=m[2]}else{m=l.match(/^(.+?)[\s|:\t]+([\d.,]+)\s*(?:cups?)?$/i);if(m){n=m[1];q=parseFloat(m[2].replace(',','.'))}}
@@ -464,7 +466,7 @@ async function loadMissing(force){if(!isAdmin())return;if(!force&&st.missAt&&Dat
 function missingCard(){const m=st.missing||[];if(!m.length||route().a==='dressings')return'';
   return '<div class="card alert"><h3>🥗 Dressing consumption missing</h3>Enter how many cups were really used on <b>'+m.map(dayLabel).join(', ')+'</b> – until then the stock is not confirmed.<div style="margin-top:10px"><a class="pill late" href="#/admin/dressings" style="text-decoration:none;padding:8px 14px;font-size:15px">Enter consumption ›</a></div></div>'}
 async function renderDressings(){const keep={day:$('#dp_day')?.value,buf:$('#dp_buf')?.value,txt:$('#dp_txt')?.value,ctxt:$('#cs_txt')?.value};main().innerHTML='<div class="band"><p class="mute">Loading stock…</p></div>';
-  let moves=[],labels=[];try{[moves,labels]=await Promise.all([DB.dressingMoves(),DB.dressingLabels()])}catch(e){main().innerHTML='<div class="band"><div class="empty">Could not load: '+esc(e.message)+'. Did you run 05_dressing_stock.sql and 06_dressing_count.sql in Supabase?</div></div>';return}
+  let moves=[],labels=[];try{[moves,labels]=await Promise.all([DB.dressingMoves(),DB.dressingLabels()]);st.dAlias=await DB.dressingAliases().catch(()=>({}));for(const m of moves)if(!m.name.startsWith('__'))m.name=dKey(m.name);for(const l of labels)l.name=dKey(l.name)}catch(e){main().innerHTML='<div class="band"><div class="empty">Could not load: '+esc(e.message)+'. Did you run 05_dressing_stock.sql and 06_dressing_count.sql in Supabase?</div></div>';return}
   const t=today(),label={};for(const l of labels)label[l.name]=l.label;for(const m of moves)if(!m.name.startsWith('__')&&!label[m.name])label[m.name]=m.label||m.name;
   const all=Object.keys(label).sort((a,b)=>label[a].localeCompare(label[b]));const miss=consMissing(moves);st.missing=miss;st.missAt=Date.now();
   const sum=(n,k,f)=>moves.filter(m=>m.name===n&&m.kind===k&&f(m.date)).reduce((a,m)=>a+(+m.qty),0);
@@ -489,6 +491,12 @@ async function renderDressings(){const keep={day:$('#dp_day')?.value,buf:$('#dp_
   h+='<h2>Plan production</h2><div class="form"><label>Prep day<input type="date" id="dp_day" value="'+prepDay+'"></label><label>Extra<select id="dp_buf"><option value="10"'+(buf===10?' selected':'')+'>+10 %</option><option value="0"'+(buf===0?' selected':'')+'>0 % (exact)</option></select></label></div>'+
     '<label style="display:block;margin-top:12px">What is needed – one dressing per line<textarea id="dp_txt" data-keep placeholder="150 Caesar dressing\n120 Peanut dressing">'+esc(keep.txt||'')+'</textarea></label>'+
     '<div class="row" style="margin-top:10px"><button class="pri" id="dp_calc">Calculate</button></div><div id="dp_out"></div>';
+  // same dressing, two names → merge
+  const sugg=[];for(const a of all)for(const b of all){if(a===b)continue;if((' '+b+' ').includes(' '+a+' ')&&!sugg.some(x=>x[0]===b&&x[1]===a))sugg.push([b,a])}
+  const dopt='<option value="">Choose…</option>'+all.map(n=>'<option value="'+esc(n)+'">'+esc(label[n])+'</option>').join('');
+  h+='<h2>Same dressing, two names?</h2><p class="mute small" style="margin-top:0">“Peanut” and “Peanut dressing” are already the same. If two names are still the same dressing, merge them: stock, counts and history join, and new tasks with the old name go to the right stock.</p>'+
+    (sugg.length?'<div class="row" style="gap:6px;margin-bottom:8px">'+sugg.map(([f,i])=>'<button class="sm" data-mg="'+esc(f)+'|'+esc(i)+'">'+esc(label[f])+' → '+esc(label[i])+' ?</button>').join('')+'</div>':'')+
+    '<div class="row"><select id="mg_f">'+dopt+'</select><span>into</span><select id="mg_i">'+dopt+'</select><button id="mg_go">Merge</button></div>';
   // history
   const hist=[...moves].filter(m=>m.kind!=='produced').reverse().slice(0,30);
   h+='<h2>Counts and consumption</h2>'+(hist.length?'<div class="scroll"><table class="stack"><thead><tr><th>Day</th><th>Dressing</th><th>What</th><th class="n">Cups</th><th class="n">Difference</th><th></th></tr></thead><tbody>'+hist.map(m=>{const df=m.kind==='count'&&m.expected!=null?(+m.qty)-(+m.expected):null;
@@ -511,6 +519,10 @@ async function renderDressings(){const keep={day:$('#dp_day')?.value,buf:$('#dp_
   if($('#dp_txt').value.trim())draw();
   main().querySelectorAll('[data-cs]').forEach(b=>b.onclick=async()=>{const n=b.dataset.cs,inp=main().querySelector('[data-cnt="'+CSS.escape(n)+'"]'),v=parseFloat(inp.value);if(!(v>=0)){inp.focus();return}
     try{const exp=await DB.countDressing(label[n]||n,v,t);toast('Stock set: '+(label[n]||n)+' = '+fmtNum(v)+' cups (expected '+fmtNum(exp)+')');renderDressings()}catch(e){err(e)}});
+  const merge=async(f,i,b)=>{if(!f||!i||f===i){toast('Choose two different dressings.');return}if(!b.dataset.sure){b.dataset.sure=1;const o=b.textContent;b.textContent='Sure? '+label[f]+' becomes '+label[i];setTimeout(()=>{b.textContent=o;delete b.dataset.sure},4000);return}
+    try{await DB.mergeDressing(f,i);toast(label[f]+' merged into '+label[i]+'.');renderDressings()}catch(e){err(/merge_dressing/.test(e.message||'')?new Error('Run 10_dressing_names.sql in Supabase first.'):e)}};
+  main().querySelectorAll('[data-mg]').forEach(b=>b.onclick=()=>{const [f,i]=b.dataset.mg.split('|');merge(f,i,b)});
+  $('#mg_go').onclick=e=>merge($('#mg_f').value,$('#mg_i').value,e.target);
   main().querySelectorAll('[data-dmv]').forEach(b=>b.onclick=async()=>{if(!b.dataset.sure){b.dataset.sure=1;b.textContent='Sure?';setTimeout(()=>{b.textContent='✕';delete b.dataset.sure},3000);return}try{await DB.deleteMove(b.dataset.dmv);st.missAt=0;renderDressings()}catch(e){err(e)}})}
 async function savePlan(){if(!dPlan)return;const {rows,pd}=dPlan;
   try{const ts=await DB.tasks(pd);let base=Math.max(0,...ts.map(x=>x.sort||0));const ins=rows.filter(r=>r.make>0).map(r=>({date:pd,sort:++base,item:r.label,qty:r.make,unit:'cups',action:'dressing'}));
@@ -520,18 +532,23 @@ async function savePlan(){if(!dPlan)return;const {rows,pd}=dPlan;
     $('#dp_txt').value='';delete $('#dp_txt').dataset.dirty;dPlan=null;renderDressings()}catch(e){err(e)}}
 
 /* ---------------- dressing count (everyone) ---------------- */
-async function renderCount(){main().innerHTML='<div class="band"><p class="mute">Loading…</p></div>';let labels=[];try{labels=await DB.dressingLabels()}catch(e){main().innerHTML='<div class="band"><div class="empty">Could not load the dressings: '+esc(e.message)+'</div></div>';return}
+async function renderCount(){main().innerHTML='<div class="band"><p class="mute">Loading…</p></div>';let labels=[],done={};try{labels=await DB.dressingLabels();st.dAlias=await DB.dressingAliases().catch(()=>({}));try{for(const c of await DB.countedToday())done[c.name]=c}catch(e){}}catch(e){main().innerHTML='<div class="band"><div class="empty">Could not load the dressings: '+esc(e.message)+'</div></div>';return}
   st.counted=st.counted||[];
   main().innerHTML='<div class="band"><h1>Count dressing stock</h1><p class="mute" style="margin-top:0">Count the full cups in the fridge, choose the dressing, write the number, Save. One dressing at a time.</p>'+
     '<div class="form" style="grid-template-columns:1fr"><label>Dressing<select id="ct_n"><option value="">Choose…</option>'+labels.map(l=>'<option value="'+esc(l.label)+'">'+esc(l.label)+'</option>').join('')+'<option value="__other">Other (not in the list)…</option></select></label>'+
     '<label id="ct_ow" hidden>Name of the dressing<input id="ct_o" placeholder="e.g. Teriyaki ponzu paper"></label>'+
     '<label>Full cups<input id="ct_q" type="number" inputmode="numeric" min="0" step="1" style="font-size:28px;min-height:64px;font-weight:800"></label></div>'+
-    '<div class="row" style="margin-top:12px"><button class="pri" id="ct_s" style="flex:1;min-height:60px;font-size:18px">Save count</button></div><p id="ct_m" class="small" role="status"></p>'+
+    '<div id="ct_prev" class="card" style="margin:12px 0 0" hidden></div><div class="row" style="margin-top:12px" id="ct_btns"><button class="pri" id="ct_s" style="flex:1;min-height:60px;font-size:18px">Save count</button></div><p id="ct_m" class="small" role="status"></p>'+
     (st.counted.length?'<h2>Saved now</h2>'+st.counted.map(c=>'<div class="card" style="margin:6px 0">✓ <b>'+esc(c.l)+'</b> – '+fmtNum(c.q)+' cups <span class="mute small">'+c.at+'</span></div>').join(''):'')+'</div>';
-  $('#ct_n').onchange=e=>{$('#ct_ow').hidden=e.target.value!=='__other';if(e.target.value)$('#ct_q').focus()};
-  $('#ct_s').onclick=async()=>{let n=$('#ct_n').value;if(n==='__other')n=$('#ct_o').value.trim();const q=parseFloat($('#ct_q').value);
+  const prevOf=()=>{let n=$('#ct_n').value;if(n==='__other')n=$('#ct_o').value.trim();return n?done[dKey(n)]:null};
+  const showPrev=()=>{const p=prevOf();$('#ct_prev').hidden=!p;$('#ct_btns').innerHTML=p?'<button class="pri" id="ct_add" style="flex:1;min-height:60px;font-size:16px">➕ Add to '+fmtNum(p.qty)+'<br><span class="small">another fridge / shelf</span></button><button id="ct_s" style="flex:1;min-height:60px;font-size:16px">Replace '+fmtNum(p.qty)+'<br><span class="small">new full count</span></button>':'<button class="pri" id="ct_s" style="flex:1;min-height:60px;font-size:18px">Save count</button>';
+    if(p)$('#ct_prev').innerHTML='Already counted today: <b>'+fmtNum(p.qty)+' cups</b> at '+hm(p.at)+'.<br>Counting another place? Tap <b>Add</b>. Counting everything again? Tap <b>Replace</b>.';bindSave()};
+  $('#ct_n').onchange=e=>{$('#ct_ow').hidden=e.target.value!=='__other';showPrev();if(e.target.value)$('#ct_q').focus()};$('#ct_o').oninput=showPrev;
+  const save=async add=>{let n=$('#ct_n').value;if(n==='__other')n=$('#ct_o').value.trim();const q=parseFloat($('#ct_q').value);
     if(!n){$('#ct_m').textContent='Choose a dressing first.';return}if(!(q>=0)){$('#ct_m').textContent='Write the number of cups.';$('#ct_q').focus();return}
-    $('#ct_s').disabled=true;try{await DB.countDressing(n,q,today());st.counted.unshift({l:n,q,at:hm(Date.now())});toast('Saved: '+n+' – '+fmtNum(q)+' cups');renderCount()}catch(e){err(e);$('#ct_s').disabled=false}}}
+    const p=prevOf(),tot=add&&p?(+p.qty)+q:q;$('#ct_btns').querySelectorAll('button').forEach(b=>b.disabled=true);
+    try{await DB.countDressing(n,q,today(),add);st.counted.unshift({l:n,q:tot,at:hm(Date.now())});toast(add&&p?'Added: '+n+' – now '+fmtNum(tot)+' cups':'Saved: '+n+' – '+fmtNum(q)+' cups');renderCount()}catch(e){err(e);$('#ct_btns').querySelectorAll('button').forEach(b=>b.disabled=false)}};
+  const bindSave=()=>{$('#ct_s').onclick=()=>save(false);if($('#ct_add'))$('#ct_add').onclick=()=>save(true)};bindSave()}
 
 /* ---------------- report: planned vs done (inventory) ---------------- */
 async function renderReport(d,base){main().innerHTML='<div class="band"><p class="mute">Loading report…</p></div>';
