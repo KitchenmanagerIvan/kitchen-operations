@@ -90,6 +90,8 @@ async function render(){shell();const r=route();
   if(!st.me)return renderLogin();
   if(!st.me.active)return renderInactive();
   if(r.name==='admin'&&!isAdmin()){go('#/');return}
+  // pages opened directly (after a refresh) need the team list too
+  if(!st.people.length&&!st.peopleTried){st.peopleTried=true;try{st.people=await DB.profiles()}catch(e){console.warn(e)}st.peopleTried=false}
   if(r.name==='admin'){const sub=r.a||'';
     if(sub===''||sub==='day'){const d=r.b||today();st.day=d;if(st.loadedDay!==d){await loadDay(d);return}return keepInputs(renderBoard)}
     if(sub==='week')return renderWeek(r.b);
