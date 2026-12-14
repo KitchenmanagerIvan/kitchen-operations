@@ -601,20 +601,26 @@ async function renderCount(){main().innerHTML='<div class="band"><p class="mute"
 /* ---------------- report: planned vs done (inventory) ---------------- */
 async function renderReport(d,base){main().innerHTML='<div class="band"><p class="mute">Loading report…</p></div>';
   let ts=[];try{ts=await DB.tasks(d)}catch(e){main().innerHTML='<div class="band"><div class="empty">Could not load: '+esc(e.message)+'</div></div>';return}
-  const g={};for(const x of ts){const a=act(x),u=a==='dressing'?'cups':(x.unit||'');const k=x.item.trim().toLowerCase()+'|'+u+'|'+a;
-    const r=g[k]||(g[k]={item:x.item.trim(),type:ACT[a],unit:u,plan:0,done:0,n:0,nd:0});r.plan+=+x.qty||0;r.n++;if(x.status==='done'){r.done+=+(x.done_qty??x.qty)||0;r.nd++}}
-  const rows=Object.values(g).sort((a,b)=>a.item.localeCompare(b.item));const t=today();
+  // section filter: Daily lunch (normal prep) or Catering (with the company)
+  const sec=st.repArea||'all',isCat=x=>(x.area||'prep')==='catering',comp=x=>isCat(x)?String(x.note||'').replace(/^Catering:\s*/,'').trim():'';
+  const cnt={all:ts.length,prep:ts.filter(x=>!isCat(x)).length,catering:ts.filter(isCat).length};
+  ts=ts.filter(x=>sec==='all'||(sec==='catering')===isCat(x));
+  const g={};for(const x of ts){const a=act(x),u=a==='dressing'?'cups':(x.unit||'');const item=isCat(x)?x.item.trim().replace(new RegExp('\\s*\\('+comp(x).replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'\\)$'),''):x.item.trim();
+    const k=(isCat(x)?'c|'+comp(x)+'|':'p|')+item.toLowerCase()+'|'+u+'|'+a;
+    const r=g[k]||(g[k]={item,section:isCat(x)?'Catering':'Daily lunch',company:comp(x),type:ACT[a],unit:u,plan:0,done:0,n:0,nd:0});r.plan+=+x.qty||0;r.n++;if(x.status==='done'){r.done+=+(x.done_qty??x.qty)||0;r.nd++}}
+  const rows=Object.values(g).sort((a,b)=>a.section.localeCompare(b.section)*-1||a.company.localeCompare(b.company)||a.item.localeCompare(b.item));const t=today();
   const nf=v=>(Math.round((+v||0)*100)/100).toLocaleString(navigator.language||'en');
   let h='<div class="band"><div class="dayer"><button data-rd="'+addDays(d,-1)+'" aria-label="Previous day">‹</button><b>'+(d===t?'Today · ':'')+dayLabel(d)+'</b><button data-rd="'+addDays(d,1)+'" aria-label="Next day">›</button></div>'+
-    '<div class="row between"><h1>Prep report</h1><button class="pri" id="repCsv">⬇ Download for Excel</button></div><p class="mute small" style="margin-top:0">Planned = what was asked. Done = what the team really made (as entered when they finished). Updated '+hm(Date.now())+'.</p>';
+    '<div class="row between"><h1>Prep report</h1><button class="pri" id="repCsv">⬇ Download for Excel</button></div><div class="row" style="gap:6px;margin:4px 0 10px">'+[['all','All'],['prep','🍱 Daily lunch'],['catering','🍽 Catering']].map(([k,l])=>'<button data-rsec="'+k+'"'+(k===sec?' class="pri"':'')+'>'+l+' <span class="badge">'+cnt[k]+'</span></button>').join('')+'</div><p class="mute small" style="margin-top:0">Planned = what was asked. Done = what the team really made (as entered when they finished). Updated '+hm(Date.now())+'.</p>';
   if(!rows.length)h+='<div class="empty">No prep for this day.</div>';
-  else h+='<div class="scroll"><table class="stack"><thead><tr><th>Product</th><th>Type</th><th class="n">Planned</th><th class="n">Done</th><th class="n">Difference</th><th>Status</th></tr></thead><tbody>'+rows.map(r=>{const df=r.nd?r.done-r.plan:null;
-    return '<tr><td data-l="Product"><b>'+esc(r.item)+'</b></td><td data-l="Type">'+esc(r.type)+'</td><td data-l="Planned" class="n">'+(r.type==='Task'?'':nf(r.plan)+' '+esc(r.unit))+'</td><td data-l="Done" class="n">'+(r.nd&&r.type!=='Task'?'<b>'+nf(r.done)+' '+esc(r.unit)+'</b>':'')+'</td><td data-l="Difference" class="n">'+(df!=null&&df!==0&&r.type!=='Task'?'<span class="pill '+(df<0?'late':'done')+'">'+(df>0?'+':'−')+nf(Math.abs(df))+'</span>':'')+'</td><td data-l="Status"><span class="pill '+(r.nd===r.n?'done':r.nd?'paused':'')+'">'+(r.nd===r.n?'Done':r.nd?r.nd+'/'+r.n+' done':'Not done')+'</span></td></tr>'}).join('')+'</tbody></table></div>';
+  else h+='<div class="scroll"><table class="stack"><thead><tr><th>Product</th>'+(sec==='prep'?'':'<th>For</th>')+'<th>Type</th><th class="n">Planned</th><th class="n">Done</th><th class="n">Difference</th><th>Status</th></tr></thead><tbody>'+rows.map(r=>{const df=r.nd?r.done-r.plan:null;
+    return '<tr><td data-l="Product"><b>'+esc(r.item)+'</b></td>'+(sec==='prep'?'':'<td data-l="For">'+(r.section==='Catering'?'🍽 '+esc(r.company||'Catering'):'<span class="mute">Daily lunch</span>')+'</td>')+'<td data-l="Type">'+esc(r.type)+'</td><td data-l="Planned" class="n">'+(r.type==='Task'?'':nf(r.plan)+' '+esc(r.unit))+'</td><td data-l="Done" class="n">'+(r.nd&&r.type!=='Task'?'<b>'+nf(r.done)+' '+esc(r.unit)+'</b>':'')+'</td><td data-l="Difference" class="n">'+(df!=null&&df!==0&&r.type!=='Task'?'<span class="pill '+(df<0?'late':'done')+'">'+(df>0?'+':'−')+nf(Math.abs(df))+'</span>':'')+'</td><td data-l="Status"><span class="pill '+(r.nd===r.n?'done':r.nd?'paused':'')+'">'+(r.nd===r.n?'Done':r.nd?r.nd+'/'+r.n+' done':'Not done')+'</span></td></tr>'}).join('')+'</tbody></table></div>';
   main().innerHTML=h+'</div>';
   main().querySelectorAll('[data-rd]').forEach(b=>b.onclick=()=>go(base+b.dataset.rd));
+  main().querySelectorAll('[data-rsec]').forEach(b=>b.onclick=()=>{st.repArea=b.dataset.rsec;renderReport(d,base)});
   if($('#repCsv'))$('#repCsv').onclick=()=>{const q=v=>'"'+String(v??'').replace(/"/g,'""')+'"';
-    const L=['sep=;',['Date','Product','Type','Unit','Planned','Done','Difference','Status'].join(';')].concat(rows.map(r=>[d,r.item,r.type,r.unit,r.type==='Task'?'':nf(r.plan),r.nd&&r.type!=='Task'?nf(r.done):'',r.nd&&r.type!=='Task'?nf(r.done-r.plan):'',r.nd===r.n?'Done':r.nd?r.nd+'/'+r.n+' done':'Not done'].map(q).join(';')));
-    const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+L.join('\r\n')],{type:'text/csv'}));a.download='prep-report-'+d+'.csv';document.body.appendChild(a);a.click();a.remove()}}
+    const L=['sep=;',['Date','Section','Company','Product','Type','Unit','Planned','Done','Difference','Status'].join(';')].concat(rows.map(r=>[d,r.section,r.company,r.item,r.type,r.unit,r.type==='Task'?'':nf(r.plan),r.nd&&r.type!=='Task'?nf(r.done):'',r.nd&&r.type!=='Task'?nf(r.done-r.plan):'',r.nd===r.n?'Done':r.nd?r.nd+'/'+r.n+' done':'Not done'].map(q).join(';')));
+    const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+L.join('\r\n')],{type:'text/csv'}));a.download='prep-report-'+(sec==='prep'?'daily-lunch-':sec==='catering'?'catering-':'')+d+'.csv';document.body.appendChild(a);a.click();a.remove()}}
 
 /* ---------------- week ---------------- */
 async function renderWeek(start){const t=today();if(!start){const d=new Date(t+'T12:00:00');d.setDate(d.getDate()-((d.getDay()+6)%7));start=U.ymd(d)}
