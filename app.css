@@ -146,3 +146,6 @@ dialog h2{margin-top:0}
 .qrbox{display:grid;place-items:center;gap:10px;text-align:center;padding:20px}
 .qrbox #qr img,.qrbox #qr canvas{width:260px!important;height:260px!important}
 @media print{.top,.subnav,.banner,.noprint{display:none!important}.qrbox{padding-top:20mm}}
+
+/* tasks for everyone: dashed, quieter than your own */
+.tk.free{border:2px dashed #94a3b8!important;background:repeating-linear-gradient(135deg,transparent 0 10px,rgba(148,163,184,.08) 10px 20px)}

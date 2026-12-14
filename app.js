@@ -150,12 +150,12 @@ function renderHome(){const d=st.day,ro=d!==today()&&d!==addDays(today(),1),me=s
   const running=own.filter(t=>!t.urgent&&(t.status==='doing'||t.status==='paused')).sort(byTime);
   const todo=own.filter(t=>!t.urgent&&t.status==='todo').sort(byTime);
   const done=list.filter(t=>t.status==='done').sort((a,b)=>(b.finished_at||'').localeCompare(a.finished_at||''));
-  const left=own.filter(t=>t.status!=='done').length;
+  const left=own.filter(t=>t.status!=='done').length;st.ownLeft=d===today()?left:0;
   const msgs=st.msgs.filter(m=>!m.show_until||m.show_until>=today());
   const hand=st.hands.find(h=>Date.now()-Date.parse(h.created_at)<36*3600e3);
   const asks=st.tasks.filter(t=>t.partner===me&&t.partner_status==='pending');
   const warn=ro?[]:list.filter(t=>t.status!=='done'&&['late','soon'].includes(timing(t)));
-  let h='<div class="band">'+dayer(d)+'<h1>Hi '+esc((st.me.name||'').split(' ')[0])+'</h1><p class="mute" style="margin:0">'+(left?left+' of your tasks to go':'None of your tasks left')+(free.length?' · '+free.length+' not assigned':'')+'</p>';
+  let h='<div class="band">'+dayer(d)+'<h1>Hi '+esc((st.me.name||'').split(' ')[0])+'</h1><p class="mute" style="margin:0">'+(left?left+' of your tasks to go':'None of your tasks left')+(free.length?' · '+free.length+' for everyone':'')+'</p>';
   if(AREAS.length>1)h+='<div class="row" style="margin:12px 0 4px;gap:6px">'+AREAS.map(([a,l])=>{const n=pend(a);return '<button data-harea="'+a+'"'+(a===area?' class="pri"':'')+' style="flex:1;min-height:52px;font-size:17px">'+l+(n?' <span class="badge" style="'+(a===area?'':'background:var(--red);color:#fff')+'">'+n+'</span>':'')+'</button>'}).join('')+'</div>';
   h+=msgs.map(m=>'<div class="card msg"><h3>📣 Team message</h3>'+esc(m.body).replace(/\n/g,'<br>')+'</div>').join('');
   if(hand)h+='<div class="card hand"><h3>Handover from '+esc(pName(hand.author)||'last shift')+' · '+hm(hand.created_at)+'</h3>'+esc(hand.body).replace(/\n/g,'<br>')+'</div>';
@@ -166,11 +166,15 @@ function renderHome(){const d=st.day,ro=d!==today()&&d!==addDays(today(),1),me=s
 '</div>';
   const sec=(title,arr,cls)=>arr.length?'<div class="sec '+(cls||'')+'">'+title+'</div><div class="rail">'+arr.map(t=>ticket(t,ro)).join('')+'</div>':'';
   if(!list.length)h+='<div class="empty">Nothing for you on this day yet.</div>';
-  if(d===today()&&own.length&&!left&&free.length)h+='<div class="card hand"><h3>Your tasks are done 👏</h3>Take one of the <b>not assigned</b> tasks below.</div>';
+  if(d===today()&&own.length&&!left&&free.length)h+='<div class="card hand"><h3>Your tasks are done 👏</h3>Take one of the <b>👥 for everyone</b> tasks below.</div>';
   if(d===today()&&!left&&!free.length&&list.length)h+='<div class="card hand"><h3>All done for today? 👏</h3>Check tomorrow’s prep and work ahead.<div style="margin-top:8px"><button class="pri" data-day="'+addDays(d,1)+'">See tomorrow’s prep ›</button></div></div>';
   if(area==='catering'&&list.length)h+='<div id="catDay"></div>';
   h+=sec('Urgent',urgent,'red')+sec('In progress',running)+sec(own.length?'Your tasks':'To do',todo)+'';
-  if(free.length)h+='<div class="sec" style="margin-top:30px">Not assigned – for anyone</div><p class="mute small" style="margin:0 0 4px">Nobody has these yet. When your own tasks are done, tap <b>Take it</b> and it becomes yours.</p><div class="rail">'+free.map(t=>ticket(t,ro)).join('')+'</div>';
+  // tasks for everyone: always after your own – folded away while you still have your own tasks
+  if(free.length){const fu=free.filter(t=>t.urgent);
+    const head='<span style="font-size:18px">👥 For everyone</span> <span class="badge">'+free.length+'</span>';
+    if(left&&d===today())h+='<details style="margin-top:30px;border:2px dashed #94a3b8;border-radius:14px;padding:4px 10px 10px"'+(fu.length?' open':'')+'><summary style="cursor:pointer;padding:8px 0;font-weight:800">'+head+' <span class="mute small" style="font-weight:600">· after your own tasks'+(fu.length?' · '+fu.length+' urgent':'')+'</span></summary><p class="mute small" style="margin:0 0 6px">Not anybody’s yet. Finish <b>your tasks</b> first, then take one of these.'+(fu.length?' Urgent ones can be taken now.':'')+'</p><div class="rail">'+free.map(t=>ticket(t,ro)).join('')+'</div></details>';
+    else h+='<div style="margin-top:30px;border:2px dashed #94a3b8;border-radius:14px;padding:4px 10px 10px"><div class="sec" style="margin-top:6px">'+head+'</div><p class="mute small" style="margin:0 0 6px">Not anybody’s yet. Tap <b>Take it</b> and it becomes yours.</p><div class="rail">'+free.map(t=>ticket(t,ro)).join('')+'</div></div>'}
   h+=sec('Done',done);
   if(!ro)h+='<div style="margin-top:28px" class="row"><button id="handBtn">✍️ Write handover note</button><button id="cntBtn">🥗 Count dressing stock</button>'+(C.FEATURES&&C.FEATURES.catering?'<button id="catBtn">🍽 Catering</button>':'')+'</div>';
   main().innerHTML=h+'</div>';bindDayer('#/day/');bindTickets();bindHelp();
@@ -187,6 +191,7 @@ function ticket(t,ro){const me=st.me.id,b=st.busy.has(t.id)?' disabled':'',other
   const helping=t.helper===me&&t.assignee!==me&&t.worker!==me;
   if(ro)a='<span class="pill '+t.status+'">'+({todo:'Not started',doing:'In progress',paused:'Paused',done:'Done'})[t.status]+'</span>'+(t.status==='done'?'<span class="mute small">'+esc(pName(t.worker))+'</span>':'');
   else if(helping&&t.status!=='done')a='<span><b>You are helping '+esc(pName(t.worker||t.assignee))+'.</b> Work on it together – they tick it at the end and pick you in “Done with”.</span><button class="sm" data-open="'+t.id+'" aria-label="Notes and photos">📝</button>';
+  else if(t.status==='todo'&&open(t)&&!t.urgent&&st.ownLeft>0)a='<span class="mute" style="font-weight:700">🔒 After your own tasks</span>'+extra;
   else if(t.status==='todo')a='<button class="pri" data-a="start" data-id="'+t.id+'"'+b+'>'+(open(t)?'Take it':'Start')+'</button>'+(act(t)==='task'?'<button class="go" data-a="fin" data-id="'+t.id+'"'+b+'>Done</button>':'')+extra;
   else if(t.status==='doing'&&other)a='<span class="mute">In progress · '+esc(pName(t.worker))+'</span>';
   else if(t.status==='doing')a='<span class="clock" data-clock="'+t.id+'">'+fmtDur(elapsed(t))+'</span><button data-a="pause" data-id="'+t.id+'"'+b+'>Pause</button><button class="go" data-a="fin" data-id="'+t.id+'"'+b+'>Finish</button>'+extra;
@@ -201,7 +206,7 @@ function ticket(t,ro){const me=st.me.id,b=st.busy.has(t.id)?' disabled':'',other
     a='<div class="finish">'+(isT?'':'<label>'+(isD?'Cups filled':'How much did you make? ('+esc(t.unit||'')+')')+'<input type="number" inputmode="decimal" step="any" id="fq" value="'+esc(t.qty)+'"></label>')+
       '<label>Done with<select id="fp"><option value="">Just me</option>'+activePeople().filter(p=>p.id!==me).map(p=>'<option value="'+p.id+'"'+(p.id===t.helper&&t.help_status==='sent'?' selected':'')+'>'+esc(p.name)+'</option>').join('')+'</select></label>'+
       '<div class="row"><button class="go" data-a="conf" data-id="'+t.id+'"'+b+' style="flex:1;min-height:58px;font-size:18px">Confirm done</button><button data-a="cancel" style="min-height:58px">Back</button></div></div>'}
-  const meta=[t.urgent&&t.status!=='done'?'<span class="pill urgent">Urgent</span>':'',readyChip(t),open(t)?'<span class="pill">Not assigned</span>':'',teamTxt(t)&&!other?'<span class="pill">👥 '+esc(teamTxt(t))+'</span>':t.assignee&&t.assignee!==me&&!other?'<span class="pill">For '+esc(pName(t.assignee))+'</span>':'',helpChip(t),t.area==='catering'?'<button class="sm ghost" data-rcp="'+t.id+'" style="min-height:30px">📖 Recipe</button>':''].join('');
+  const meta=[t.urgent&&t.status!=='done'?'<span class="pill urgent">Urgent</span>':'',readyChip(t),open(t)?'<span class="pill" style="background:#334155;color:#fff">👥 For everyone</span>':'',teamTxt(t)&&!other?'<span class="pill">👥 '+esc(teamTxt(t))+'</span>':t.assignee&&t.assignee!==me&&!other?'<span class="pill">For '+esc(pName(t.assignee))+'</span>':'',helpChip(t),t.area==='catering'?'<button class="sm ghost" data-rcp="'+t.id+'" style="min-height:30px">📖 Recipe</button>':''].join('');
   return '<article class="tk '+t.status+(t.urgent?' urgent':'')+(open(t)&&t.status==='todo'?' free':'')+'"><div><h3>'+tag(t)+esc(t.item)+'</h3>'+(meta?'<div class="meta">'+meta+'</div>':'')+(t.note?'<div style="margin-top:6px;font-weight:800;font-size:15px">📋 '+esc(t.note)+'</div>':'')+'</div><div class="qty">'+qtyTxt(t)+(act(t)==='dressing'?'<span class="sub">minimum</span>':'')+'</div><div class="acts">'+a+'</div></article>'}
 
 function bindTickets(){main().querySelectorAll('[data-a],[data-open]').forEach(b=>b.onclick=()=>{
