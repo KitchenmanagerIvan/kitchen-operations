@@ -236,6 +236,9 @@ function mixDialog(m){const d=cur.data,dlg=$('#dlg'),isNew=!m;m=m||{letter:'',na
   dlg.returnValue='';dlg.showModal()}
 
 /* ---------- cook: change the amount of a mix – the app does the maths ---------- */
+// pack size of frozen / bagged products (kg). Changes go in whole packs. Tomato Sauce = 10 kg bags, used loose → normal steps.
+const PACK={'makhani sauce':2,'mushroom sauce':1.5,'phanaeng curry':1.5,'panang curry':1.5,'vegan bolognese':0.41,'yellow thai curry':1.5};
+const packOf=(name,unit)=>/^(kg|)$/i.test(unit||'')?PACK[key(name)]||null:null;
 const round=(v,u)=>/^(pcs|stk|can|box)$/i.test(u||'')?Math.round(v):Math.round(v*20)/20;   // pieces whole, kg / l to 50 g
 function adjustDialog(m){if(!m)return;const d=cur.data,dlg=$('#dlg'),base=(m.ingredients||[]).map(i=>({...i,qty:+i.qty}));
   const prev=m.actual&&m.actual.ing?m.actual.ing.map(i=>+i.qty):base.map(i=>i.qty);let pick=0,newQ=prev[0];
@@ -249,13 +252,16 @@ function adjustDialog(m){if(!m)return;const d=cur.data,dlg=$('#dlg'),base=(m.ing
     dlg._res=res};
   dlg.innerHTML='<form class="in" method="dialog" style="max-height:88vh;overflow:auto"><h2 style="margin-top:0"><span style="'+letterStyle(m.letter)+';border-radius:8px;padding:2px 10px">'+esc(m.letter)+'</span> '+esc(m.name)+'</h2>'+
     '<div style="font-weight:800;margin-bottom:4px">1 · What changes?</div><div class="row" style="gap:6px;flex-wrap:wrap">'+base.map((i,k)=>'<button type="button" data-adi="'+k+'"'+(k===0?' class="pri"':'')+'>'+esc(i.name)+'</button>').join('')+'</div>'+
-    '<div style="font-weight:800;margin:12px 0 4px">2 · How much?</div><div class="row" style="gap:6px;flex-wrap:wrap">'+[-2,-1.5,-1,-0.5,0.5,1,1.5,2].map(v=>'<button type="button" data-adv="'+v+'" style="min-width:60px;min-height:46px;font-size:17px;font-weight:800">'+(v>0?'+':'')+v+'</button>').join('')+'</div>'+
+    '<div style="font-weight:800;margin:12px 0 4px">2 · How much?</div><div class="row" id="ad_chips" style="gap:6px;flex-wrap:wrap"></div>'+
     '<div class="row" style="gap:8px;align-items:center;margin-top:8px"><span>New amount:</span><input id="ad_q" type="number" inputmode="decimal" step="any" style="width:120px;font-size:22px;text-align:center"><b id="ad_u"></b></div>'+
     '<div style="font-weight:800;margin:12px 0 4px">3 · The app calculates the rest</div><table style="width:100%"><thead><tr><th></th><th class="n">Plan</th><th class="n">Now</th></tr></thead><tbody id="ad_tab"></tbody></table><div id="ad_links"></div>'+
     '<div class="row" style="margin-top:12px"><button class="go" value="ok" style="flex:1;min-height:56px;font-size:18px">✓ Save</button><button value="cancel" formnovalidate style="min-height:56px">Cancel</button>'+(m.actual?'<button type="button" id="ad_reset" style="min-height:56px">Back to plan</button>':'')+'</div></form>';
-  const q=dlg.querySelector('#ad_q'),setPick=k=>{pick=k;newQ=prev[k];q.value=fmtNum(newQ);dlg.querySelector('#ad_u').textContent=base[k].unit||'';dlg.querySelectorAll('[data-adi]').forEach(b=>b.classList.toggle('pri',+b.dataset.adi===k));draw2()};
+  const chips=()=>{const pk=packOf(base[pick].name,base[pick].unit),el=dlg.querySelector('#ad_chips');
+    const vals=pk?[-3,-2,-1,1,2,3].map(n=>[n*pk,(n>0?'+':'')+n+' bag'+(Math.abs(n)>1?'s':'')+'<br><span class="small">'+(n>0?'+':'')+fmtNum(Math.round(n*pk*1000)/1000)+' kg</span>']):[-2,-1.5,-1,-0.5,0.5,1,1.5,2].map(v=>[v,(v>0?'+':'')+v]);
+    el.innerHTML=(pk?'<div class="small mute" style="flex-basis:100%">Bags of '+fmtNum(pk)+' kg</div>':'')+vals.map(([v,l])=>'<button type="button" data-adv="'+v+'" style="min-width:64px;min-height:50px;font-size:16px;font-weight:800;line-height:1.1">'+l+'</button>').join('');
+    el.querySelectorAll('[data-adv]').forEach(b=>b.onclick=()=>{newQ=Math.max(0,Math.round((newQ+ +b.dataset.adv)*1000)/1000);q.value=fmtNum(newQ);draw2()})};
+  const q=dlg.querySelector('#ad_q'),setPick=k=>{pick=k;newQ=prev[k];q.value=fmtNum(newQ);dlg.querySelector('#ad_u').textContent=base[k].unit||'';dlg.querySelectorAll('[data-adi]').forEach(b=>b.classList.toggle('pri',+b.dataset.adi===k));chips();draw2()};
   dlg.querySelectorAll('[data-adi]').forEach(b=>b.onclick=()=>setPick(+b.dataset.adi));
-  dlg.querySelectorAll('[data-adv]').forEach(b=>b.onclick=()=>{newQ=Math.max(0,round(newQ+ +b.dataset.adv,base[pick].unit));q.value=fmtNum(newQ);draw2()});
   q.oninput=()=>{const v=parseFloat(String(q.value).replace(',','.'));if(v>=0){newQ=v;draw2()}};
   if(dlg.querySelector('#ad_reset'))dlg.querySelector('#ad_reset').onclick=()=>{dlg.close();act({t:'mix',id:m.id,p:{actual:null}});toast('Back to the planned amounts')};
   setPick(0);
@@ -269,11 +275,11 @@ function adjustDialog(m){if(!m)return;const d=cur.data,dlg=$('#dlg'),base=(m.ing
   dlg.returnValue='';dlg.showModal()}
 
 /* ---------- dialogs: big buttons, few taps ---------- */
-function qtyDialog(l){if(!l)return;const dlg=$('#dlg');let v=+l.qty;const step=v>=20?1:v>=5?0.5:v>=1?0.1:1;
-  dlg.innerHTML='<form class="in" method="dialog"><h2 style="margin-top:0">'+esc(l.item)+'</h2><p class="mute" style="margin-top:0">Planned '+fmtNum(l.qty)+' '+esc(l.unit)+'. How much did you bring?</p>'+
+function qtyDialog(l){if(!l)return;const dlg=$('#dlg');let v=+l.qty;const pk=packOf(l.item,l.unit),step=pk||(v>=20?1:v>=5?0.5:v>=1?0.1:1);
+  dlg.innerHTML='<form class="in" method="dialog"><h2 style="margin-top:0">'+esc(l.item)+'</h2><p class="mute" style="margin-top:0">Planned '+fmtNum(l.qty)+' '+esc(l.unit)+'. How much did you bring?'+(pk?' <b>− / + = one bag of '+fmtNum(pk)+' kg</b>':'')+'</p>'+
     '<div class="row" style="gap:8px;align-items:center"><button type="button" id="qm" style="width:70px;min-height:64px;font-size:28px">−</button><input id="qv" type="number" inputmode="decimal" step="any" value="'+fmtNum(v)+'" style="flex:1;font-size:28px;text-align:center;min-height:64px"><button type="button" id="qp" style="width:70px;min-height:64px;font-size:28px">+</button></div><p class="mute" style="text-align:center">'+esc(l.unit)+'</p>'+
     '<div class="row" style="margin-top:8px"><button class="go" value="ok" style="flex:1;min-height:58px;font-size:18px">✓ Save</button><button value="cancel" formnovalidate style="min-height:58px">Cancel</button></div></form>';
-  const r=x=>Math.round(x*100)/100;dlg.querySelector('#qm').onclick=()=>{const i=dlg.querySelector('#qv');i.value=r(Math.max(0,(parseFloat(i.value)||0)-step))};dlg.querySelector('#qp').onclick=()=>{const i=dlg.querySelector('#qv');i.value=r((parseFloat(i.value)||0)+step)};
+  const r=x=>Math.round(x*1000)/1000;dlg.querySelector('#qm').onclick=()=>{const i=dlg.querySelector('#qv');i.value=r(Math.max(0,(parseFloat(i.value)||0)-step))};dlg.querySelector('#qp').onclick=()=>{const i=dlg.querySelector('#qv');i.value=r((parseFloat(i.value)||0)+step)};
   dlg.onclose=()=>{if(dlg.returnValue!=='ok')return;const q=parseFloat(String(dlg.querySelector('#qv').value).replace(',','.'));if(!(q>=0))return;
     act({t:'line',id:l.id,p:{status:'done',done_qty:q,done_by:st.me.id,done_at:new Date().toISOString()}});toast('✓ '+l.item+' – '+fmtNum(q)+' '+l.unit)};
   dlg.returnValue='';dlg.showModal();setTimeout(()=>dlg.querySelector('#qv').select(),50)}
