@@ -454,7 +454,9 @@ async function setType(t,a){if(!t||a===act(t))return;const p={action:a},k=t.item
 
 /* paste parser – same rules as the first Prep Tracker */
 const keys=p=>{const n=(p.name||'').toLowerCase().trim(),parts=n.split(/\s+/);return [...new Set([n,parts[0],parts[parts.length-1],(p.initials||'').toLowerCase()].filter(Boolean))]};
-const findP=s=>{s=s.toLowerCase().trim().replace(/\s+/g,' ');if(!s)return null;return activePeople().find(p=>keys(p).includes(s))||null};
+const findP=s=>{s=s.toLowerCase().trim().replace(/\s+/g,' ');if(!s)return null;const ppl=activePeople(),hit=x=>ppl.find(p=>keys(p).includes(x));
+  // "Nidhul Prague" also finds "Nidhul": full name first, then the first name
+  return hit(s)||hit(s.split(' ')[0])||null};
 function parseLine(l){let qty=0,unit='',item='',who='',nt='',action='',urgent=false,ready=null;
   const U2=/^(kg|g|gr|l|lt|ml|pcs|pc|uds|ud|stk|x|cups?|trays?|gn)$/i;
   l=l.replace(/@\s*(\d{1,2})[:.h](\d{2})/,(x,a,b)=>{ready=String(a).padStart(2,'0')+':'+b;return' '}).trim();
