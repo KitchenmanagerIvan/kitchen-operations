@@ -20,7 +20,7 @@ const act=t=>ACT[t.action]?t.action:'cut';
 const elapsed=t=>(t.segments||[]).reduce((a,s)=>a+((s.e||Date.now())-s.s),0);
 const rate=t=>t.status==='done'&&+t.done_qty>0&&t.minutes>0?t.minutes/+t.done_qty:null;
 const tag=t=>'<span class="tag '+act(t)+'">'+ACT[act(t)]+'</span>';
-const qtyTxt=t=>act(t)==='task'?'':act(t)==='dressing'?fmtNum(t.qty)+' cups':fmtNum(t.qty)+' '+esc(t.unit||'');
+const qtyTxt=t=>act(t)==='task'||t.qty==null?'':act(t)==='dressing'?fmtNum(t.qty)+' cups':fmtNum(t.qty)+' '+esc(t.unit||'');
 const isDress=n=>{const l=String(n||'').trim().toLowerCase();return st.dress.includes(l)||st.dress.includes(dKey(l))};
 const inTeam=t=>(t.team||[]).includes(st.me.id);
 const teamTxt=t=>(t.team||[]).length>1?t.team.map(id=>pName(id).split(' ')[0]).filter(Boolean).join(' + '):'';
@@ -139,7 +139,7 @@ function bindDayer(base){main().querySelectorAll('[data-day]').forEach(b=>b.oncl
 
 function renderHome(){const d=st.day,ro=d!==today()&&d!==addDays(today(),1),me=st.me.id;
   const all=st.tasks.filter(t=>mine(t)||(open(t)&&t.status==='todo')||(t.worker===me)||(t.helper===me&&t.help_status==='sent'));
-  const AREAS=[['prep','Prep']].concat(C.FEATURES&&C.FEATURES.catering?[['catering','🍽 Catering']]:[]).concat(isAdmin()||st.me.can_cook?[['cooking','🔥 Cooking']]:[]);
+  const AREAS=[['prep','Prep']].concat(C.FEATURES&&C.FEATURES.catering?[['catering','🍽 Catering']]:[]).concat(all.some(t=>t.area==='cleaning')?[['cleaning','🧽 Cleaning']]:[]).concat(isAdmin()||st.me.can_cook?[['cooking','🔥 Cooking']]:[]);
   const areaOf=t=>t.area||'prep',pend=a=>all.filter(t=>areaOf(t)===a&&t.status!=='done').length;
   if(!st.homeArea||st.homeArea==='cooking'||!AREAS.some(x=>x[0]===st.homeArea))st.homeArea=(!pend('prep')&&AREAS.some(([a])=>a!=='prep'&&pend(a)))?AREAS.find(([a])=>a!=='prep'&&pend(a))[0]:'prep';
   const area=st.homeArea,list=all.filter(t=>areaOf(t)===area);
@@ -169,6 +169,7 @@ function renderHome(){const d=st.day,ro=d!==today()&&d!==addDays(today(),1),me=s
   if(d===today()&&own.length&&!left&&free.length)h+='<div class="card hand"><h3>Your tasks are done 👏</h3>Take one of the <b>👥 for everyone</b> tasks below.</div>';
   if(d===today()&&!left&&!free.length&&list.length)h+='<div class="card hand"><h3>All done for today? 👏</h3>Check tomorrow’s prep and work ahead.<div style="margin-top:8px"><button class="pri" data-day="'+addDays(d,1)+'">See tomorrow’s prep ›</button></div></div>';
   if(area==='catering'&&list.length)h+='<div id="catDay"></div>';
+  if(area==='cleaning'&&!ro)h+='<div class="card" style="border:2px solid var(--blue,#1d4ed8)"><h3 style="margin-top:0">🧽 Cleaning – required</h3>📱 Scan the <b>QR code</b> on the wall to open the app.<br>When you finish, write <b>what you cleaned</b> and <b>what you did not clean</b> (and why). You cannot finish without it.</div>';
   h+=sec('Urgent',urgent,'red')+sec('In progress',running)+sec(own.length?'Your tasks':'To do',todo)+'';
   // tasks for everyone: always after your own – folded away while you still have your own tasks
   if(free.length){const fu=free.filter(t=>t.urgent);
@@ -202,18 +203,29 @@ function ticket(t,ro){const me=st.me.id,b=st.busy.has(t.id)?' disabled':'',other
     a='<div class="finish"><b>Ask for help with this task</b><label>Why?<select id="hr">'+['Too much for one person','Won’t make the ready-by time','Missing ingredient or equipment','Other'].map(x=>'<option>'+x+'</option>').join('')+'</select></label>'+
       '<label>Note (optional)<input id="hn" placeholder="E.g. 4 kg left, need someone for 30 min"></label>'+
       '<div class="row"><button class="pri" data-a="hsend" data-id="'+t.id+'"'+b+' style="flex:1;min-height:58px;font-size:18px">🆘 Send request</button><button data-a="cancel" style="min-height:58px">Back</button></div></div>'}
-  if(st.finishing===t.id){const isD=act(t)==='dressing',isT=act(t)==='task';
+  if(st.finishing===t.id&&t.area==='cleaning'){
+    // cleaning: what was cleaned and what not – both written down, required
+    a='<div class="finish"><label>What did you clean? <b>(required)</b><textarea id="fcl" rows="3" placeholder="Floor, walls, tables, fridge RA1 inside…"></textarea></label>'+
+      '<div style="font-weight:700;margin:6px 0 4px">Did you clean everything on your list? <b>(required)</b></div><div class="row" style="gap:8px"><button type="button" data-fall="yes" style="flex:1;min-height:52px">✓ Everything</button><button type="button" data-fall="no" style="flex:1;min-height:52px">✗ Not everything</button></div>'+
+      '<label id="fnotw" hidden style="margin-top:8px">What was NOT cleaned, and why? <b>(required)</b><textarea id="fnot" rows="2" placeholder="Oven RA3 – still in use"></textarea></label><p id="ferr" class="small" style="color:var(--red);font-weight:700;min-height:1em"></p>'+
+      '<label>Done with<select id="fp"><option value="">Just me</option>'+activePeople().filter(p=>p.id!==me).map(p=>'<option value="'+p.id+'">'+esc(p.name)+'</option>').join('')+'</select></label>'+
+      '<div class="row"><button class="go" data-a="conf" data-id="'+t.id+'"'+b+' style="flex:1;min-height:58px;font-size:18px">Confirm done</button><button data-a="cancel" style="min-height:58px">Back</button></div></div>'}
+  else if(st.finishing===t.id){const isD=act(t)==='dressing',isT=act(t)==='task';
     a='<div class="finish">'+(isT?'':'<label>'+(isD?'Cups filled':'How much did you make? ('+esc(t.unit||'')+')')+'<input type="number" inputmode="decimal" step="any" id="fq" value="'+esc(t.qty)+'"></label>')+
       '<label>Done with<select id="fp"><option value="">Just me</option>'+activePeople().filter(p=>p.id!==me).map(p=>'<option value="'+p.id+'"'+(p.id===t.helper&&t.help_status==='sent'?' selected':'')+'>'+esc(p.name)+'</option>').join('')+'</select></label>'+
       '<div class="row"><button class="go" data-a="conf" data-id="'+t.id+'"'+b+' style="flex:1;min-height:58px;font-size:18px">Confirm done</button><button data-a="cancel" style="min-height:58px">Back</button></div></div>'}
   const meta=[t.urgent&&t.status!=='done'?'<span class="pill urgent">Urgent</span>':'',readyChip(t),open(t)?'<span class="pill" style="background:#334155;color:#fff">👥 For everyone</span>':'',teamTxt(t)&&!other?'<span class="pill">👥 '+esc(teamTxt(t))+'</span>':t.assignee&&t.assignee!==me&&!other?'<span class="pill">For '+esc(pName(t.assignee))+'</span>':'',helpChip(t),t.area==='catering'?'<button class="sm ghost" data-rcp="'+t.id+'" style="min-height:30px">📖 Recipe</button>':''].join('');
   return '<article class="tk '+t.status+(t.urgent?' urgent':'')+(open(t)&&t.status==='todo'?' free':'')+'"><div><h3>'+tag(t)+esc(t.item)+'</h3>'+(meta?'<div class="meta">'+meta+'</div>':'')+(t.note?'<div style="margin-top:6px;font-weight:800;font-size:15px">📋 '+esc(t.note)+'</div>':'')+'</div><div class="qty">'+qtyTxt(t)+(act(t)==='dressing'?'<span class="sub">minimum</span>':'')+'</div><div class="acts">'+a+'</div></article>'}
 
-function bindTickets(){main().querySelectorAll('[data-a],[data-open]').forEach(b=>b.onclick=()=>{
+function bindTickets(){main().querySelectorAll('[data-fall]').forEach(b=>b.onclick=()=>{st.fall=b.dataset.fall;main().querySelectorAll('[data-fall]').forEach(x=>x.classList.toggle('pri',x===b));const w=$('#fnotw');if(w){w.hidden=st.fall!=='no';if(st.fall==='no')$('#fnot').focus()}const e=$('#ferr');if(e)e.textContent=''});
+  main().querySelectorAll('[data-a],[data-open]').forEach(b=>b.onclick=()=>{
   if(b.dataset.open)return go('#/task/'+b.dataset.open);
   const t=st.tasks.find(x=>x.id===b.dataset.id),a=b.dataset.a;
   if(a==='start'&&t)startTask(t);else if(a==='pause'&&t)pauseTask(t);
-  else if(a==='fin'&&t){st.finishing=t.id;st.helping=null;render();setTimeout(()=>{const f=$('#fq');if(f){f.focus();f.select()}},30)}
+  else if(a==='fin'&&t){st.finishing=t.id;st.fall=null;st.helping=null;render();setTimeout(()=>{const f=$('#fq');if(f){f.focus();f.select()}},30)}
+  else if(a==='conf'&&t&&t.area==='cleaning'){const cl=$('#fcl').value.trim(),all=st.fall,nt=($('#fnot')||{}).value||'';
+    if(!cl)return ferr('Write what you cleaned.',$('#fcl'));if(!all)return ferr('Tap “Everything” or “Not everything”.');if(all==='no'&&!nt.trim())return ferr('Write what was not cleaned, and why.',$('#fnot'));
+    st.fall=null;finishTask(t,null,$('#fp').value||null,{op_note:'Cleaned: '+cl+(all==='no'?'\nNOT cleaned: '+nt.trim():'\nEverything on the list ✓')})}
   else if(a==='conf'&&t){const f=$('#fq');const q=f?parseFloat(String(f.value).replace(',','.')):1;finishTask(t,q>0?q:(+t.qty||1),$('#fp').value||null)}
   else if(a==='help'&&t){st.helping=t.id;st.finishing=null;render()}
   else if(a==='hsend'&&t){const note=$('#hr').value+($('#hn').value.trim()?' – '+$('#hn').value.trim():'');st.helping=null;
@@ -230,10 +242,11 @@ async function startTask(t){const now=Date.now(),me=st.me.id;
   const seg=(t.segments||[]).map(s=>({...s}));seg.push({s:now});
   await upd(t.id,{status:'doing',worker:me,started_at:t.started_at||new Date(now).toISOString(),segments:seg})}
 function pauseTask(t){const seg=(t.segments||[]).map(s=>({...s}));if(seg.length&&!seg[seg.length-1].e)seg[seg.length-1].e=Date.now();return upd(t.id,{status:'paused',segments:seg})}
-async function finishTask(t,qty,partner){const prev={status:t.status,segments:t.segments,finished_at:t.finished_at,minutes:t.minutes,done_qty:t.done_qty,worker:t.worker,partner:t.partner,partner_status:t.partner_status,started_at:t.started_at};
+function ferr(m,el){const e=$('#ferr');if(e)e.textContent=m;if(el)el.focus()}
+async function finishTask(t,qty,partner,extra){const prev={status:t.status,segments:t.segments,finished_at:t.finished_at,minutes:t.minutes,done_qty:t.done_qty,worker:t.worker,partner:t.partner,partner_status:t.partner_status,started_at:t.started_at};
   const now=Date.now();let seg=(t.segments||[]).map(s=>({...s}));if(!seg.length)seg=[{s:now,e:now}];if(!seg[seg.length-1].e)seg[seg.length-1].e=now;
   const ms=seg.reduce((a,s)=>a+(s.e-s.s),0);st.finishing=null;
-  await upd(t.id,{status:'done',segments:seg,finished_at:new Date(now).toISOString(),started_at:t.started_at||new Date(seg[0].s).toISOString(),minutes:Math.round(ms/600)/100,done_qty:qty,worker:t.worker||st.me.id,partner:partner,partner_status:partner?'pending':null});
+  await upd(t.id,{status:'done',segments:seg,finished_at:new Date(now).toISOString(),started_at:t.started_at||new Date(seg[0].s).toISOString(),minutes:Math.round(ms/600)/100,done_qty:qty,worker:t.worker||st.me.id,partner:partner,partner_status:partner?'pending':null,...(extra||{})});
   toast('Done: '+t.item,()=>upd(t.id,prev));
 }
 
@@ -322,9 +335,9 @@ function helpAlert(){if(!isAdmin())return;if(!st.helpSeen){st.helpSeen=new Set()
 // board sections, in the order the manager reads them
 // in each section: in progress on top, then not started, done at the bottom (own order kept inside each)
 const SRANK={doing:0,paused:0,todo:1,done:2};
-function boardGroups(ts){ts=ts.map((t,i)=>[t,i]).sort((a,b)=>(SRANK[a[0].status]??1)-(SRANK[b[0].status]??1)||a[1]-b[1]).map(x=>x[0]);const cat=ts.filter(t=>t.area==='catering'),pr=ts.filter(t=>t.area!=='catering');
-  return [['catering','🍽 Catering',cat],['dressing','🥗 Dressings',pr.filter(t=>act(t)==='dressing')],['cook','🔥 Cook',pr.filter(t=>act(t)==='cook')],['cut','🔪 Cut',pr.filter(t=>act(t)==='cut')],['tray','🧺 Trays',pr.filter(t=>act(t)==='tray')],['assemble','🥪 Assemble',pr.filter(t=>act(t)==='assemble')],['vacuum','🫙 Vacuum',pr.filter(t=>act(t)==='vacuum')],['clean','🧽 Clean',pr.filter(t=>act(t)==='clean')],['boil','♨️ Boil',pr.filter(t=>act(t)==='boil')],['open','🥫 Open',pr.filter(t=>act(t)==='open')],['other','📦 Pieces & other tasks',pr.filter(t=>!['dressing','cook','cut','tray','assemble','vacuum','clean','boil','open'].includes(act(t)))]]}
-function adminDone(t){const dlg=$('#dlg'),isT=act(t)==='task',isD=act(t)==='dressing',who=t.worker||t.assignee||'';
+function boardGroups(ts){ts=ts.map((t,i)=>[t,i]).sort((a,b)=>(SRANK[a[0].status]??1)-(SRANK[b[0].status]??1)||a[1]-b[1]).map(x=>x[0]);const cat=ts.filter(t=>t.area==='catering'),cl=ts.filter(t=>t.area==='cleaning'),pr=ts.filter(t=>t.area!=='catering'&&t.area!=='cleaning');
+  return [['catering','🍽 Catering',cat],['cleaning','🧽 Cleaning',cl],['dressing','🥗 Dressings',pr.filter(t=>act(t)==='dressing')],['cook','🔥 Cook',pr.filter(t=>act(t)==='cook')],['cut','🔪 Cut',pr.filter(t=>act(t)==='cut')],['tray','🧺 Trays',pr.filter(t=>act(t)==='tray')],['assemble','🥪 Assemble',pr.filter(t=>act(t)==='assemble')],['vacuum','🫙 Vacuum',pr.filter(t=>act(t)==='vacuum')],['clean','🧽 Clean',pr.filter(t=>act(t)==='clean')],['boil','♨️ Boil',pr.filter(t=>act(t)==='boil')],['open','🥫 Open',pr.filter(t=>act(t)==='open')],['other','📦 Pieces & other tasks',pr.filter(t=>!['dressing','cook','cut','tray','assemble','vacuum','clean','boil','open'].includes(act(t)))]]}
+function adminDone(t){const dlg=$('#dlg'),isT=act(t)==='task'||t.area==='cleaning'||t.qty==null,isD=act(t)==='dressing',who=t.worker||t.assignee||'';
   dlg.innerHTML='<form class="in" method="dialog"><h2>Mark as done</h2><p style="margin-top:0"><b>'+esc(t.item)+'</b>'+(isT?'':' · planned '+fmtNum(t.qty)+' '+esc(isD?'cups':t.unit||''))+'</p><div class="form" style="grid-template-columns:1fr">'+
     (isT?'':'<label>'+(isD?'Cups filled':'How much was made? ('+esc(t.unit||'')+')')+'<input type="number" inputmode="decimal" step="any" id="ad_q" value="'+esc(t.qty)+'" required></label>')+
     '<label>Done by<select id="ad_w"><option value="">'+esc(st.me.name||'Me')+' (manager)</option>'+activePeople().map(p=>'<option value="'+p.id+'"'+(p.id===who?' selected':'')+'>'+esc(p.name)+'</option>').join('')+'</select></label></div>'+
@@ -341,7 +354,7 @@ function renderBoard(){const d=st.day,ar=st.boardArea||'all',ts=ar==='all'?st.ta
   const mins=ts.reduce((a,t)=>a+elapsed(t),0)/60000;
   let h='<div class="band"><div class="dayer"><button data-aday="'+addDays(d,-1)+'" aria-label="Previous day">‹</button><b>'+(d===today()?'Today · ':'')+dayLabel(d)+'</b><button data-aday="'+addDays(d,1)+'" aria-label="Next day">›</button></div>';
   h+=carryCard(d)+'<div id="cookAlert"></div>'+missingCard();
-  if(C.FEATURES&&C.FEATURES.catering)h+='<div class="row" style="margin:6px 0">'+[['all','All'],['prep','Prep'],['catering','🍽 Catering'],['cooking','🔥 Cooking']].map(([k,l])=>'<button data-area="'+k+'"'+(ar===k?' class="pri"':'')+'>'+l+'</button>').join('')+'</div>';
+  if(C.FEATURES&&C.FEATURES.catering)h+='<div class="row" style="margin:6px 0">'+[['all','All'],['prep','Prep'],['catering','🍽 Catering'],['cleaning','🧽 Cleaning'],['cooking','🔥 Cooking']].map(([k,l])=>'<button data-area="'+k+'"'+(ar===k?' class="pri"':'')+'>'+l+'</button>').join('')+'</div>';
   // cooking: the night that belongs to this day (today → tonight's / this morning's night)
   const cookDate=d===today()&&window.PrepCooking?window.PrepCooking.planDate():addDays(d,1);
   if(ar==='cooking'){h+='<div id="cookBoard" data-date="'+cookDate+'"><p class="mute">Loading cooking…</p></div></div>';main().innerHTML=h;const m=main();m.querySelectorAll('[data-area]').forEach(b=>b.onclick=()=>{st.boardArea=b.dataset.area;render()});m.querySelectorAll('[data-aday]').forEach(b=>b.onclick=()=>go('#/admin/day/'+b.dataset.aday));if(typeof bindHelp==='function')bindHelp();if(window.PrepCooking)window.PrepCooking.summaryInto($('#cookBoard'),cookDate,false);return}
@@ -360,8 +373,8 @@ function renderBoard(){const d=st.day,ar=st.boardArea||'all',ts=ar==='all'?st.ta
   const row=(t,g)=>{const r=rate(t);const s={todo:'Not started',doing:'In progress',paused:'Paused',done:'Done'}[t.status];const k=g.indexOf(t),isD=act(t)==='dressing',u=isD?'cups':(t.unit||'');
     return '<tr draggable="true" data-row="'+t.id+'"'+(t.status==='done'?' style="opacity:.72"':'')+'><td data-l="Order"><div class="btns"><span class="handle" title="Drag to reorder">⠿</span><button data-mv="'+t.id+'|-1" aria-label="Move up"'+(k?'':' disabled')+'>↑</button><button data-mv="'+t.id+'|1" aria-label="Move down"'+(k<g.length-1?'':' disabled')+'>↓</button></div></td>'+
     '<td data-l="Task"><select data-ty="'+t.id+'" aria-label="Type">'+Object.entries(ACT).map(([k,v])=>'<option value="'+k+'"'+(k===act(t)?' selected':'')+'>'+v+'</option>').join('')+'</select> <button class="ghost" data-edit="'+t.id+'" style="font-weight:800;text-align:left">'+esc(t.item)+'</button>'+
-      '<div class="meta" style="display:flex;gap:4px;flex-wrap:wrap">'+(t.urgent?'<span class="pill urgent">Urgent</span>':'')+readyChip(t)+(t.recurring_id?'<span class="pill">Repeats</span>':'')+helpChip(t)+(t.note&&t.area!=='catering'?'<span class="small" style="font-weight:700">📋 '+esc(t.note)+'</span>':'')+(t.op_note?'<span class="pill" title="'+esc(t.op_note)+'">📝 note</span>':'')+((t.photos||[]).length?'<button class="ghost" data-open="'+t.id+'">📷 '+t.photos.length+'</button>':'')+(t.partner?'<span class="pill">with '+esc(pName(t.partner))+' ('+esc(t.partner_status)+')</span>':'')+'</div></td>'+
-    '<td data-l="Qty" class="n">'+(act(t)==='task'?'':(isD?'<span class="small mute">min </span>':'')+esc(fmtNum(t.qty))+' '+esc(u)+(t.status==='done'&&t.done_qty!=null&&+t.done_qty!==+t.qty?'<div class="small"><b>'+(isD?'filled ':'made ')+esc(fmtNum(t.done_qty))+'</b>'+(+t.done_qty<+t.qty?' <span class="pill paused">below</span>':'')+'</div>':''))+'</td>'+
+      '<div class="meta" style="display:flex;gap:4px;flex-wrap:wrap">'+(t.urgent?'<span class="pill urgent">Urgent</span>':'')+readyChip(t)+(t.recurring_id?'<span class="pill">Repeats</span>':'')+helpChip(t)+(t.note&&t.area!=='catering'?'<span class="small" style="font-weight:700">📋 '+esc(t.note)+'</span>':'')+(t.area==='cleaning'&&t.op_note?'<div class="small" style="flex-basis:100%;white-space:pre-line;'+(/NOT cleaned/.test(t.op_note)?'color:var(--red);font-weight:700':'')+'">'+esc(t.op_note)+'</div>':t.op_note?'<span class="pill" title="'+esc(t.op_note)+'">📝 note</span>':'')+((t.photos||[]).length?'<button class="ghost" data-open="'+t.id+'">📷 '+t.photos.length+'</button>':'')+(t.partner?'<span class="pill">with '+esc(pName(t.partner))+' ('+esc(t.partner_status)+')</span>':'')+'</div></td>'+
+    '<td data-l="Qty" class="n">'+(act(t)==='task'||t.qty==null?'':(isD?'<span class="small mute">min </span>':'')+esc(fmtNum(t.qty))+' '+esc(u)+(t.status==='done'&&t.done_qty!=null&&+t.done_qty!==+t.qty?'<div class="small"><b>'+(isD?'filled ':'made ')+esc(fmtNum(t.done_qty))+'</b>'+(+t.done_qty<+t.qty?' <span class="pill paused">below</span>':'')+'</div>':''))+'</td>'+
     '<td data-l="Assigned">'+(t.status==='todo'?(teamTxt(t)?'<div class="small"><b>👥 '+esc(teamTxt(t))+'</b></div>':'')+'<select data-as="'+t.id+'" aria-label="Assigned to">'+(teamTxt(t)?'<option value="__team" selected>Team</option>':'')+opts(teamTxt(t)?'__x':t.assignee)+'</select>':esc(pName(t.worker||t.assignee)))+'</td>'+
     '<td data-l="Status"><span class="pill '+t.status+'">'+s+'</span></td><td data-l="Started" class="n">'+hm(t.started_at)+'</td>'+
     '<td data-l="Time" class="n">'+(t.status==='todo'?'':t.status==='done'?fmtNum(t.minutes)+' min':'<span data-clock="'+t.id+'">'+fmtDur(elapsed(t))+'</span>')+'</td><td data-l="min/unit" class="n">'+(r?fmtNum(r):'')+'</td>'+
@@ -447,10 +460,19 @@ function parseLine(l){let qty=0,unit='',item='',who='',nt='',action='',urgent=fa
   return {qty,unit,item,who,nt,action,urgent,ready}}
 async function addPaste(){const lines=$('#paste').value.split(/\r?\n/).map(l=>l.trim()).filter(Boolean);if(!lines.length)return;
   $('#addBtn').disabled=true;const base=Math.max(0,...st.tasks.map(t=>t.sort||0));const rows=[],unknown=[];
-  for(const l of lines){const x=parseLine(l);if(!x.item)continue;let assignee=null;
+  // cleaning plan lines: "Area A <tab> Fawad <tab> Daily and weekly" / "Week cleaning <tab> All <tab> Oven"
+  const isClean=l=>{const c=l.split('\t').map(x=>x.trim());return c.length>=2&&!/^[\d.,]+\s*[a-z]*$/i.test(c[0])&&(/^(area|zone|bereich)\s*\w/i.test(c[0])||/clean|limpieza|reinigung/i.test(c[0]))};
+  const cleanLines=lines.filter(isClean),pick=n=>findP(n)||findP(String(n).split(/\s+/)[0]);
+  const cleaners=[...new Set(cleanLines.map(l=>l.split('\t')[1]).filter(n=>n&&!/^(all|everyone|todos|alle)$/i.test(n.trim())).map(n=>pick(n.trim())).filter(Boolean).map(p=>p.id))];
+  for(const l of lines){if(isClean(l)){const c=l.split('\t').map(x=>x.trim());const who=c[1]||'',what=c.slice(2).filter(Boolean).join(' · ');
+      const all=/^(all|everyone|todos|alle)$/i.test(who),p=all?null:pick(who);if(who&&!all&&!p)unknown.push(who);
+      rows.push({date:st.day,sort:base+rows.length+1,item:c[0]+(what?' – '+what:''),qty:null,unit:'',action:'clean',area:'cleaning',assignee:all?(cleaners[0]||null):(p?p.id:null),team:all&&cleaners.length>1?cleaners:null,note:'',urgent:false,ready_by:null});continue}
+    const x=parseLine(l);if(!x.item)continue;let assignee=null;
     if(x.who){const p=findP(x.who);if(p)assignee=p.id;else unknown.push(x.who)}
     if(x.action==='dressing'&&!isDress(x.item)){st.dress.push(x.item.toLowerCase());DB.setDressingName(x.item,true).catch(console.warn)}
-    rows.push({date:st.day,sort:base+rows.length+1,item:x.item,qty:x.qty,unit:x.unit,action:x.action,assignee,note:x.nt,urgent:x.urgent,ready_by:x.ready})}
+    rows.push({date:st.day,sort:base+rows.length+1,item:x.item,qty:x.qty,unit:x.unit,action:x.action,area:'prep',assignee,team:null,note:x.nt,urgent:x.urgent,ready_by:x.ready})}
+  // same columns for every row (the database fills missing ones with empty)
+  if(!rows.some(r=>r.team))rows.forEach(r=>delete r.team);
   try{const nw=await DB.insertTasks(rows);DB.notify({kind:'tasks',mode:'new',task_ids:nw.map(x=>x.id)});$('#paste').value='';delete $('#paste').dataset.dirty;
     st.addMsg=rows.length+' task'+(rows.length===1?'':'s')+' added.'+(unknown.length?' Not in the team (left open to anyone): '+[...new Set(unknown)].join(', '):'');await refresh()}catch(e){err(e)}
   const b=$('#addBtn');if(b)b.disabled=false}
@@ -602,6 +624,7 @@ async function renderCount(){main().innerHTML='<div class="band"><p class="mute"
 async function renderReport(d,base){main().innerHTML='<div class="band"><p class="mute">Loading report…</p></div>';
   let ts=[];try{ts=await DB.tasks(d)}catch(e){main().innerHTML='<div class="band"><div class="empty">Could not load: '+esc(e.message)+'</div></div>';return}
   // section filter: Daily lunch (normal prep) or Catering (with the company)
+  ts=ts.filter(x=>x.area!=='cleaning');
   const sec=st.repArea||'all',isCat=x=>(x.area||'prep')==='catering',comp=x=>isCat(x)?String(x.note||'').replace(/^Catering:\s*/,'').trim():'';
   const cnt={all:ts.length,prep:ts.filter(x=>!isCat(x)).length,catering:ts.filter(isCat).length};
   ts=ts.filter(x=>sec==='all'||(sec==='catering')===isCat(x));
