@@ -163,7 +163,7 @@ function renderHome(){const d=st.day,ro=d!==today()&&d!==addDays(today(),1),me=s
   h+=msgs.map(m=>'<div class="card msg"><h3>📣 Team message</h3>'+esc(m.body).replace(/\n/g,'<br>')+'</div>').join('');
   if(hand)h+='<div class="card hand"><h3>Handover from '+esc(pName(hand.author)||'last shift')+' · '+hm(hand.created_at)+'</h3>'+esc(hand.body).replace(/\n/g,'<br>')+'</div>';
   if(!ro)h+=pushCard(isAdmin());
-  if(isAdmin()&&!ro)h+=helpCards()+'<div id="cookAlert"></div>'+missingCard();
+  if(isAdmin()&&!ro)h+=(d===today()?thuCard():'')+helpCards()+'<div id="cookAlert"></div>'+missingCard();
   h+=asks.map(t=>'<div class="card ask"><h3>Did you do this together?</h3><b>'+esc(pName(t.worker))+'</b> says you did <b>'+esc(t.item)+'</b> ('+qtyTxt(t)+') together.<div class="row" style="margin-top:10px"><button class="go" data-pa="accepted" data-id="'+t.id+'">Yes, confirm</button><button data-pa="declined" data-id="'+t.id+'">No</button></div></div>').join('');
   if(warn.length)h+='<div class="card alert"><h3>⏰ Ready-by times</h3>'+warn.map(t=>esc(t.item)+' – '+(timing(t)==='late'?'<b>late</b> (was '+t.ready_by+')':'ready by <b>'+t.ready_by+'</b>')).join('<br>')+
 '</div>';
@@ -304,6 +304,10 @@ function pushCard(admin){const s=st.push;if(!s||s==='on'||s==='nokey'||s==='unsu
 function bindPush(){if($('#pushOn'))$('#pushOn').onclick=enablePush;if($('#pushNo'))$('#pushNo').onclick=()=>{try{localStorage.setItem(hidePushKey,'1')}catch(e){}render()}}
 
 /* unfinished tasks from earlier days → today (admin) */
+// Thursday reminder for the manager (only for admins, only on Thursdays, until tapped "Hecho")
+function thuCard(){if(!isAdmin())return'';const t=today();if(new Date(t+'T12:00:00').getDay()!==4)return'';try{if(localStorage.getItem('ko.thu.'+t))return''}catch(e){}
+  return '<div class="card alert" id="thuCard"><h3 style="margin-top:0">📌 Jueves</h3><b>Necesario actualizar el stock de dressings hoy antes de enviar la prep de dressings.</b><div class="row" style="margin-top:10px;gap:8px"><a class="pill" href="#/admin/dressings" style="text-decoration:none;padding:8px 14px">🥗 Dressing stock ›</a><button class="sm" id="thuOk">✓ Hecho</button></div></div>'}
+document.addEventListener('click',e=>{if(e.target&&e.target.id==='thuOk'){try{localStorage.setItem('ko.thu.'+today(),'1')}catch(x){}const c=document.getElementById('thuCard');if(c)c.remove()}});
 function carryCard(d){const t=today();
   if(d<t){const open=st.tasks.filter(x=>x.status!=='done');if(!open.length)return'';
     return '<div class="card ask"><h3>'+open.length+' unfinished task'+(open.length>1?'s':'')+' on this day</h3>'+esc(open.slice(0,6).map(x=>x.item).join(', '))+(open.length>6?' +'+(open.length-6)+' more':'')+'<div style="margin-top:10px"><button class="pri" id="carryBtn">Move them to today</button></div></div>'}
@@ -369,7 +373,7 @@ function renderBoard(){const d=st.day,ar=st.boardArea||'all',ts=ar==='all'?st.ta
   const n=ts.length,done=ts.filter(t=>t.status==='done').length,doing=ts.filter(t=>t.status==='doing'||t.status==='paused').length,late=ts.filter(t=>['late','donelate'].includes(timing(t))).length;
   const mins=ts.reduce((a,t)=>a+elapsed(t),0)/60000;
   let h='<div class="band"><div class="dayer"><button data-aday="'+addDays(d,-1)+'" aria-label="Previous day">‹</button><b>'+(d===today()?'Today · ':'')+dayLabel(d)+'</b><button data-aday="'+addDays(d,1)+'" aria-label="Next day">›</button></div>';
-  h+=carryCard(d)+'<div id="cookAlert"></div>'+missingCard();
+  h+=(d===today()?thuCard():'')+carryCard(d)+'<div id="cookAlert"></div>'+missingCard();
   if(C.FEATURES&&C.FEATURES.catering)h+='<div class="row" style="margin:6px 0">'+[['all','All'],['prep','Prep'],['catering','🍽 Catering'],['cleaning','🧽 Cleaning'],['cooking','🔥 Cooking']].map(([k,l])=>'<button data-area="'+k+'"'+(ar===k?' class="pri"':'')+'>'+l+'</button>').join('')+'</div>';
   // cooking: the night that belongs to this day (today → tonight's / this morning's night)
   const cookDate=d===today()&&window.PrepCooking?window.PrepCooking.planDate():addDays(d,1);
