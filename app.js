@@ -26,6 +26,8 @@ const inTeam=t=>(t.team||[]).includes(st.me.id);
 const teamTxt=t=>(t.team||[]).length>1?t.team.map(id=>pName(id).split(' ')[0]).filter(Boolean).join(' + '):'';
 const mine=t=>t.assignee===st.me.id||inTeam(t)||t.worker===st.me.id||(t.partner===st.me.id&&t.partner_status==='accepted');
 const open=t=>!t.assignee&&!t.worker;
+// oven / stove jobs run side by side – they can always be taken and started together
+const PARA=t=>['cook','boil'].includes(act(t));
 function timing(t){const r=readyMs(t.date,t.ready_by);if(!r)return null;
   if(t.status==='done'){const f=Date.parse(t.finished_at);return f>r+60000?'donelate':'ontime'}
   const left=r-Date.now();return left<0?'late':left<C.REMIND_MINUTES*60000?'soon':'ok'}
@@ -173,15 +175,22 @@ function renderHome(){const d=st.day,ro=d!==today()&&d!==addDays(today(),1),me=s
   if(d===today()&&!left&&!free.length&&list.length)h+='<div class="card hand"><h3>All done for today? 👏</h3>Check tomorrow’s prep and work ahead.<div style="margin-top:8px"><button class="pri" data-day="'+addDays(d,1)+'">See tomorrow’s prep ›</button></div></div>';
   if(area==='catering'&&list.length)h+='<div id="catDay"></div>';
   if(area==='cleaning'&&!ro)h+='<div class="card" style="border:2px solid var(--blue,#1d4ed8)"><h3 style="margin-top:0">🧽 Cleaning – required</h3>📱 Scan the <b>QR code</b> on the wall to open the app.<br>When you finish, write <b>what you cleaned</b> and <b>what you did not clean</b> (and why). You cannot finish without it.</div>';
+  if(!ro&&d===today()&&area!=='cleaning'){
+    const canStart=list.filter(t=>t.status==='todo'&&act(t)!=='task'&&(!open(t)||t.urgent||PARA(t)||!left)&&(!t.worker||t.worker===me)).sort((a,b)=>PARA(b)-PARA(a)||byTime(a,b));
+    const canFin=list.filter(t=>(t.status==='doing'||t.status==='paused')&&t.worker===me);
+    const mxS=st.mxS||(st.mxS={}),mxQ=st.mxQ||(st.mxQ={});
+    if(st.multi==='start'&&canStart.length)h+='<div class="card" id="multi" style="border:2px solid var(--blue,#1d4ed8)"><h3 style="margin-top:0">▶ Start several at the same time</h3><p class="mute small" style="margin:0 0 8px">Tick everything you put in the oven / on the stove now. Each one gets its own clock.</p>'+canStart.map(t=>'<label style="display:flex;gap:10px;align-items:center;padding:10px 4px;border-top:1px solid var(--line,#eee);font-size:17px"><input type="checkbox" data-mx="'+t.id+'" style="width:26px;height:26px"'+((t.id in mxS?mxS[t.id]:PARA(t))?' checked':'')+'><span style="flex:1">'+tag(t)+'<b>'+esc(t.item)+'</b>'+(open(t)?' <span class="small mute">👥</span>':'')+'</span><b>'+qtyTxt(t)+'</b></label>').join('')+'<div class="row" style="margin-top:10px"><button class="pri" id="mxGo" style="flex:1;min-height:56px;font-size:18px">▶ Start</button><button id="mxNo" style="min-height:56px">Back</button></div></div>';
+    else if(st.multi==='fin'&&canFin.length)h+='<div class="card" id="multi" style="border:2px solid var(--green,#15a34a)"><h3 style="margin-top:0">✓ Finish several</h3><p class="mute small" style="margin:0 0 8px">Tick what is ready and check the quantity you made.</p>'+canFin.map(t=>'<label style="display:flex;gap:10px;align-items:center;padding:10px 4px;border-top:1px solid var(--line,#eee);font-size:17px"><input type="checkbox" data-mx="'+t.id+'" style="width:26px;height:26px"'+((t.id in mxS?mxS[t.id]:true)?' checked':'')+'><span style="flex:1">'+tag(t)+'<b>'+esc(t.item)+'</b><br><span class="small mute">'+fmtDur(elapsed(t))+'</span></span>'+(act(t)==='task'?'':'<input inputmode="decimal" data-mq="'+t.id+'" value="'+esc(t.id in mxQ?mxQ[t.id]:fmtNum(t.qty))+'" style="width:80px;font-size:18px;text-align:right"> <span class="small">'+(act(t)==='dressing'?'cups':esc(t.unit||''))+'</span>')+'</label>').join('')+'<p id="mxErr" style="color:var(--red);font-weight:700;margin:6px 0 0"></p><div class="row" style="margin-top:10px"><button class="go" id="mxGo" style="flex:1;min-height:56px;font-size:18px">✓ Finish</button><button id="mxNo" style="min-height:56px">Back</button></div></div>';
+    else{st.multi=null;const bs=(canStart.length>=2?'<button id="mxS" style="flex:1;min-height:52px">▶ Start several at once</button>':'')+(canFin.length>=2?'<button id="mxF" style="flex:1;min-height:52px">✓ Finish several at once</button>':'');if(bs)h+='<div class="row" style="margin-top:12px">'+bs+'</div>'}}
   h+=sec('Urgent',urgent,'red')+sec('In progress',running)+sec(own.length?'Your tasks':'To do',todo)+'';
   // tasks for everyone: always after your own – folded away while you still have your own tasks
   if(free.length){const fu=free.filter(t=>t.urgent);
     const head='<span style="font-size:18px">👥 For everyone</span> <span class="badge">'+free.length+'</span>';
-    if(left&&d===today())h+='<details style="margin-top:30px;border:2px dashed #94a3b8;border-radius:14px;padding:4px 10px 10px"'+(fu.length?' open':'')+'><summary style="cursor:pointer;padding:8px 0;font-weight:800">'+head+' <span class="mute small" style="font-weight:600">· after your own tasks'+(fu.length?' · '+fu.length+' urgent':'')+'</span></summary><p class="mute small" style="margin:0 0 6px">Not anybody’s yet. Finish <b>your tasks</b> first, then take one of these.'+(fu.length?' Urgent ones can be taken now.':'')+'</p><div class="rail">'+free.map(t=>ticket(t,ro)).join('')+'</div></details>';
+    if(left&&d===today())h+='<details style="margin-top:30px;border:2px dashed #94a3b8;border-radius:14px;padding:4px 10px 10px"'+(fu.length||free.some(PARA)?' open':'')+'><summary style="cursor:pointer;padding:8px 0;font-weight:800">'+head+' <span class="mute small" style="font-weight:600">· after your own tasks'+(fu.length?' · '+fu.length+' urgent':'')+'</span></summary><p class="mute small" style="margin:0 0 6px">Not anybody’s yet. Finish <b>your tasks</b> first, then take one of these.'+(fu.length?' Urgent ones can be taken now.':'')+(free.some(PARA)?' 🔥 Cook / boil can be taken now – they run at the same time as your work.':'')+'</p><div class="rail">'+free.map(t=>ticket(t,ro)).join('')+'</div></details>';
     else h+='<div style="margin-top:30px;border:2px dashed #94a3b8;border-radius:14px;padding:4px 10px 10px"><div class="sec" style="margin-top:6px">'+head+'</div><p class="mute small" style="margin:0 0 6px">Not anybody’s yet. Tap <b>Take it</b> and it becomes yours.</p><div class="rail">'+free.map(t=>ticket(t,ro)).join('')+'</div></div>'}
   h+=sec('Done',done);
   if(!ro)h+='<div style="margin-top:28px" class="row"><button id="handBtn">✍️ Write handover note</button><button id="cntBtn">🥗 Count dressing stock</button>'+(C.FEATURES&&C.FEATURES.catering?'<button id="catBtn">🍽 Catering</button>':'')+'</div>';
-  main().innerHTML=h+'</div>';bindDayer('#/day/');bindTickets();bindHelp();
+  main().innerHTML=h+'</div>';bindDayer('#/day/');bindTickets();bindHelp();bindMulti();
   main().querySelectorAll('[data-harea]').forEach(b=>b.onclick=()=>{if(b.dataset.harea==='cooking')return go('#/cooking');st.homeArea=b.dataset.harea;render()});
   if($('#handBtn'))$('#handBtn').onclick=()=>go('#/handover');if($('#cntBtn'))$('#cntBtn').onclick=()=>go('#/count');if($('#catBtn'))$('#catBtn').onclick=()=>go('#/catering');
   bindPush();
@@ -195,7 +204,7 @@ function ticket(t,ro){const me=st.me.id,b=st.busy.has(t.id)?' disabled':'',other
   const helping=t.helper===me&&t.assignee!==me&&t.worker!==me;
   if(ro)a='<span class="pill '+t.status+'">'+({todo:'Not started',doing:'In progress',paused:'Paused',done:'Done'})[t.status]+'</span>'+(t.status==='done'?'<span class="mute small">'+esc(pName(t.worker))+'</span>':'');
   else if(helping&&t.status!=='done')a='<span><b>You are helping '+esc(pName(t.worker||t.assignee))+'.</b> Work on it together – they tick it at the end and pick you in “Done with”.</span><button class="sm" data-open="'+t.id+'" aria-label="Notes and photos">📝</button>';
-  else if(t.status==='todo'&&open(t)&&!t.urgent&&st.ownLeft>0)a='<span class="mute" style="font-weight:700">🔒 After your own tasks</span>'+extra;
+  else if(t.status==='todo'&&open(t)&&!t.urgent&&!PARA(t)&&st.ownLeft>0)a='<span class="mute" style="font-weight:700">🔒 After your own tasks</span>'+extra;
   else if(t.status==='todo')a='<button class="pri" data-a="start" data-id="'+t.id+'"'+b+'>'+(open(t)?'Take it':'Start')+'</button>'+(act(t)==='task'?'<button class="go" data-a="fin" data-id="'+t.id+'"'+b+'>Done</button>':'')+extra;
   else if(t.status==='doing'&&other)a='<span class="mute">In progress · '+esc(pName(t.worker))+'</span>';
   else if(t.status==='doing')a='<span class="clock" data-clock="'+t.id+'">'+fmtDur(elapsed(t))+'</span><button data-a="pause" data-id="'+t.id+'"'+b+'>Pause</button><button class="go" data-a="fin" data-id="'+t.id+'"'+b+'>Finish</button>'+extra;
@@ -220,6 +229,16 @@ function ticket(t,ro){const me=st.me.id,b=st.busy.has(t.id)?' disabled':'',other
   const meta=[t.urgent&&t.status!=='done'?'<span class="pill urgent">Urgent</span>':'',readyChip(t),open(t)?'<span class="pill" style="background:#334155;color:#fff">👥 For everyone</span>':'',teamTxt(t)&&!other?'<span class="pill">👥 '+esc(teamTxt(t))+'</span>':t.assignee&&t.assignee!==me&&!other?'<span class="pill">For '+esc(pName(t.assignee))+'</span>':'',helpChip(t),t.area==='catering'?'<button class="sm ghost" data-rcp="'+t.id+'" style="min-height:30px">📖 Recipe</button>':''].join('');
   return '<article class="tk '+t.status+(t.urgent?' urgent':'')+(open(t)&&t.status==='todo'?' free':'')+'"><div><h3>'+tag(t)+esc(t.item)+'</h3>'+(meta?'<div class="meta">'+meta+'</div>':'')+(t.note?'<div style="margin-top:6px;font-weight:800;font-size:15px">📋 '+esc(t.note)+'</div>':'')+'</div><div class="qty">'+qtyTxt(t)+(act(t)==='dressing'?'<span class="sub">minimum</span>':'')+'</div><div class="acts">'+a+'</div></article>'}
 
+function bindMulti(){const m=$('#multi');
+  if($('#mxS'))$('#mxS').onclick=()=>{st.multi='start';render()};if($('#mxF'))$('#mxF').onclick=()=>{st.multi='fin';render()};
+  st.mxS=st.mxS||{};st.mxQ=st.mxQ||{};if(!m){st.mxS={};st.mxQ={};return}
+  m.querySelectorAll('[data-mx]').forEach(x=>x.onchange=()=>st.mxS[x.dataset.mx]=x.checked);m.querySelectorAll('[data-mq]').forEach(x=>x.oninput=()=>st.mxQ[x.dataset.mq]=x.value);
+  $('#mxNo').onclick=()=>{st.multi=null;render()};
+  $('#mxGo').onclick=async()=>{const ids=[...m.querySelectorAll('[data-mx]:checked')].map(x=>x.dataset.mx);if(!ids.length)return toast('Tick at least one.');
+    const ts=ids.map(id=>st.tasks.find(t=>t.id===id)).filter(Boolean);
+    if(st.multi==='fin'){const qs={};for(const t of ts){const f=m.querySelector('[data-mq="'+t.id+'"]');if(!f)continue;const q=parseFloat(String(f.value).replace(',','.'));if(!(q>=0)){$('#mxErr').textContent='Check the quantity of '+t.item+'.';return f.focus()}qs[t.id]=q}
+      st.multi=null;for(const t of ts)await finishTask(t,t.id in qs?qs[t.id]:1,null);toast('Done: '+ts.length+' tasks')}
+    else{st.multi=null;for(const t of ts)await startTask(t);toast('Started '+ts.length+' – each one has its own clock')}}}
 function bindTickets(){main().querySelectorAll('[data-fall]').forEach(b=>b.onclick=()=>{st.fall=b.dataset.fall;main().querySelectorAll('[data-fall]').forEach(x=>x.classList.toggle('pri',x===b));const w=$('#fnotw');if(w){w.hidden=st.fall!=='no';if(st.fall==='no')$('#fnot').focus()}const e=$('#ferr');if(e)e.textContent=''});
   main().querySelectorAll('[data-a],[data-open]').forEach(b=>b.onclick=()=>{
   if(b.dataset.open)return go('#/task/'+b.dataset.open);
