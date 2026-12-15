@@ -37,7 +37,10 @@ function banner(text,kind){const b=$('#note');b.textContent=text||'';b.className
 function toast(text,undo){clearTimeout(st.toastT);const el=$('#toast');el.innerHTML='<span>'+esc(text)+'</span>'+(undo?'<button id="undoBtn">Undo</button>':'')+'<button id="toastX" aria-label="Close">✕</button>';el.hidden=false;
   if(undo)$('#undoBtn').onclick=()=>{el.hidden=true;undo()};$('#toastX').onclick=()=>{el.hidden=true};
   st.toastT=setTimeout(()=>{el.hidden=true},(undo?C.UNDO_SECONDS:4)*1000)}
-const err=e=>{console.warn(e);banner('Could not save: '+(e&&e.message||e),'warn')};
+const err=e=>{console.warn(e);let m=String(e&&e.message||e);
+  if(/tasks_area_chk/.test(m))m='Cleaning is not switched on in Supabase yet – run SQL 16 (Supabase update · 16).';
+  else if(/tasks_action_check/.test(m))m='This task type is not switched on in Supabase yet – run the newest SQL update.';
+  banner('Could not save: '+m,'warn');toast('⚠️ '+m);window.scrollTo(0,0)};
 function go(h){if(location.hash===h){render();return}st.navs++;location.hash=h}
 
 /* ---------------- routing ---------------- */
