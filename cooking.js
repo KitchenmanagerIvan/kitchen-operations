@@ -122,14 +122,18 @@ function draw(){const d=cur.data;if(!d)return;const {date,admin}=cur,now=Date.no
     (date!==planDate()?'<div class="viewonly row between"><span>Another night.</span><button data-ckd="'+planDate()+'">Back to tonight</button></div>':'')+'<div id="ck_sync"></div>';
   const lines=d.lines,done=lines.filter(l=>l.status==='done').length,late=missing(d,date,now);
   if(late.length)h+='<div class="card alert"><h3>⚠️ '+late.length+' not ticked in time</h3>'+late.map(l=>'<b>'+esc(l.item)+'</b>'+(l.qty!=null?' '+fmtNum(l.qty)+' '+esc(l.unit):'')+' <span class="small">('+esc(l.slot)+')</span>').join(' · ')+'</div>';
+  // ---- manager: select several lines / mixes to delete at once
+  if(admin){K.st.ckSel=K.st.ckSel||new Set();for(const id of [...K.st.ckSel])if(!d.lines.some(l=>l.id===id)&&!d.mixes.some(m=>m.id===id))K.st.ckSel.delete(id);
+    h+='<div id="ckSelBar" class="card" style="position:sticky;top:0;z-index:5;margin:10px 0;'+(K.st.ckSel.size?'':'display:none;')+'"><div class="row" style="gap:8px;align-items:center"><b id="ckSelN">'+K.st.ckSel.size+' selected</b><button id="ckSelDel" style="color:var(--red)">🗑 Delete selected</button><button id="ckSelNone" class="sm ghost">Clear selection</button></div></div>'}
+  const box=(id,extra)=>admin?'<input type="checkbox" data-cks="'+id+'"'+(K.st.ckSel.has(id)?' checked':'')+' aria-label="Select" style="flex:none;width:26px;height:26px;align-self:center'+(extra||'')+'">':'';
   // ---- 1 · night plan
   h+='<h2 style="margin-top:16px">Night plan <span class="pill'+(lines.length&&done===lines.length?' done':'')+'">'+done+'/'+lines.length+'</span></h2>';
   if(!lines.length)h+='<div class="empty">'+(admin?'No night plan yet – paste it below.':'No night plan for this night yet.')+'</div>';
   const slots=[];for(const l of lines){let g=slots.find(s=>s.slot===l.slot);if(!g){g={slot:l.slot,end:l.slot_end,ls:[]};slots.push(g)}g.ls.push(l)}
   for(const g of slots){const n=g.ls.length,dn=g.ls.filter(l=>l.status==='done').length,e=endMs(date,g.end),over=e&&now>e&&dn<n;
-    h+='<div class="row between" style="margin:16px 0 6px;padding:8px 12px;border-radius:10px;background:'+(over?'#DC2626':'#111827')+';color:#fff"><b style="font-size:17px">🕒 '+esc(g.slot||'No time')+'</b><b>'+dn+'/'+n+(dn===n?' ✓':over?' · late':'')+'</b></div>';
+    h+='<div class="row between" style="margin:16px 0 6px;padding:8px 12px;border-radius:10px;background:'+(over?'#DC2626':'#111827')+';color:#fff"><b style="font-size:17px">'+(admin?'<input type="checkbox" data-cksg="'+esc(g.slot)+'" aria-label="Select all in this slot" style="width:20px;height:20px;vertical-align:middle;margin-right:8px">':'')+'🕒 '+esc(g.slot||'No time')+'</b><b>'+dn+'/'+n+(dn===n?' ✓':over?' · late':'')+'</b></div>';
     for(const l of g.ls){const isH=l.kind==='header',c=isH?HEAD:(CATS[l.cat]||CATS.veg),ok=l.status==='done',diff=ok&&l.done_qty!=null&&l.qty!=null&&+l.done_qty!==+l.qty;
-      h+='<div style="display:flex;gap:8px;align-items:stretch;margin:6px 0">'+
+      h+='<div style="display:flex;gap:8px;align-items:stretch;margin:6px 0" data-slot="'+esc(l.slot)+'">'+box(l.id)+
         '<button data-ln="'+l.id+'" style="flex:1;display:flex;gap:12px;align-items:center;text-align:left;border:0;border-radius:12px;padding:12px 14px;min-height:62px;background:'+c.bg+';color:'+c.fg+';'+(ok?'opacity:.6;':'')+'">'+
         '<span style="flex:none;width:34px;height:34px;border-radius:50%;border:3px solid '+c.fg+';display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:900">'+(ok?'✓':'')+'</span>'+
         '<span style="flex:1;min-width:0"><b style="font-size:18px;'+(ok?'text-decoration:line-through;':'')+'">'+esc(l.item)+'</b>'+(l.instr?'<div style="font-size:14px;font-weight:600;margin-top:2px">'+esc(l.instr)+'</div>':'')+
@@ -145,7 +149,7 @@ function draw(){const d=cur.data;if(!d)return;const {date,admin}=cur,now=Date.no
   h+='<h2 style="margin-top:8px">Cooking mixes <span class="pill'+(mixes.length&&mixes.every(m=>m.status==='done')?' done':'')+'">'+mixes.filter(m=>m.status==='done').length+'/'+mixes.length+'</span></h2><p class="small mute" style="margin-top:0">Core temperature of <b>every tray</b>: at least <b>75 °C</b>, ideally 80 °C.</p>';
   if(!mixes.length)h+='<div class="empty">'+(admin?'No mixes yet – paste them below.':'No mixes for this night yet.')+'</div>';
   for(const m of mixes){const tr=lastTemps(d.temps,m.id),bad=tr.filter(t=>t.temp<75),ok=m.status==='done',next=(tr.reduce((a,t)=>Math.max(a,t.tray),0))+1;
-    h+='<div class="card" style="margin:10px 0;'+(ok?'opacity:.6;':'')+'border:3px solid '+(ok?'#15A34A':bad.length?'#DC2626':'transparent')+'"><div class="row" style="gap:10px;align-items:center"><span style="'+letterStyle(m.letter)+';font-weight:900;font-size:26px;border-radius:10px;padding:6px 14px;min-width:56px;text-align:center">'+esc(m.letter||'·')+'</span><b style="font-size:18px;flex:1">'+esc(m.name)+'</b>'+(ok?'<span class="pill done">✓ Done</span>':'')+(admin?'<button data-me="'+m.id+'" aria-label="Edit or delete" style="min-width:52px;font-size:20px">✎</button>':'')+'</div>'+
+    h+='<div class="card" style="margin:10px 0;'+(ok?'opacity:.6;':'')+'border:3px solid '+(ok?'#15A34A':bad.length?'#DC2626':'transparent')+'"><div class="row" style="gap:10px;align-items:center">'+box(m.id)+'<span style="'+letterStyle(m.letter)+';font-weight:900;font-size:26px;border-radius:10px;padding:6px 14px;min-width:56px;text-align:center">'+esc(m.letter||'·')+'</span><b style="font-size:18px;flex:1">'+esc(m.name)+'</b>'+(ok?'<span class="pill done">✓ Done</span>':'')+(admin?'<button data-me="'+m.id+'" aria-label="Edit or delete" style="min-width:52px;font-size:20px">✎</button>':'')+'</div>'+
       '<table style="margin:8px 0;width:100%"><tbody>'+(m.ingredients||[]).map((i,k)=>{const a=m.actual&&m.actual.ing&&m.actual.ing[k],ch=a&&+a.qty!==+i.qty;
         return '<tr><td style="font-size:16px">'+esc(i.name)+'</td><td class="n" style="font-size:18px">'+(ch?'<s class="mute" style="font-size:14px">'+fmtNum(i.qty)+'</s> <b style="color:#B45309">'+fmtNum(a.qty)+' '+esc(i.unit||'')+'</b>':'<b>'+fmtNum(i.qty)+' '+esc(i.unit||'')+'</b>')+'</td></tr>'}).join('')+'</tbody></table>'+
       (m.actual&&m.actual.note?'<div class="small" style="color:#B45309;font-weight:700;margin:-4px 0 8px">± '+esc(m.actual.note)+' · '+esc(pName(m.actual.by)||'')+' '+hm(m.actual.at)+'</div>':'')+
@@ -184,6 +188,15 @@ function draw(){const d=cur.data;if(!d)return;const {date,admin}=cur,now=Date.no
   if($('#ck_csv'))$('#ck_csv').onclick=()=>{const ev=nightLog(d),q=v=>'"'+String(v==null?'':v).replace(/"/g,'""')+'"';
     const csv='Date,Time,What,Who,Note\n'+ev.map(e=>[date,hm(e.at),e.what,pName(e.by)||'',e.flag?e.flag[1]:''].map(q).join(',')).join('\n');
     const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv'}));a.download='cooking-night-'+date+'.csv';document.body.appendChild(a);a.click();a.remove()};
+  const paint=()=>{const b=$('#ckSelBar');if(!b)return;b.style.display=K.st.ckSel.size?'':'none';$('#ckSelN').textContent=K.st.ckSel.size+' selected'};
+  main().querySelectorAll('[data-cks]').forEach(c=>c.onchange=()=>{c.checked?K.st.ckSel.add(c.dataset.cks):K.st.ckSel.delete(c.dataset.cks);paint()});
+  main().querySelectorAll('[data-cksg]').forEach(c=>c.onchange=()=>{main().querySelectorAll('[data-slot]').forEach(row=>{if(row.dataset.slot!==c.dataset.cksg)return;const x=row.querySelector('[data-cks]');if(!x)return;x.checked=c.checked;c.checked?K.st.ckSel.add(x.dataset.cks):K.st.ckSel.delete(x.dataset.cks)});paint()});
+  $('#ckSelNone').onclick=()=>{K.st.ckSel.clear();main().querySelectorAll('[data-cks],[data-cksg]').forEach(x=>x.checked=false);paint()};
+  $('#ckSelDel').onclick=async e=>{const b=e.target,ids=[...K.st.ckSel];if(!ids.length)return;
+    const nm=ids.filter(id=>d.mixes.some(m=>m.id===id)).length;
+    if(!b.dataset.sure){b.dataset.sure=1;b.textContent='Sure? Delete '+ids.length+(nm?' (incl. '+nm+' mix'+(nm>1?'es':'')+' + temperatures)':'');setTimeout(()=>{if(b.isConnected){b.textContent='🗑 Delete selected';delete b.dataset.sure}},4000);return}
+    b.disabled=true;let n=0;for(const id of ids){try{if(d.mixes.some(m=>m.id===id))await DB.cookDelMix(id);else await DB.cookDelLine(id);n++;K.st.ckSel.delete(id)}catch(x){err(x);break}}
+    toast(n+' deleted');load(cur.date)};
   main().querySelectorAll('[data-le]').forEach(b=>b.onclick=()=>lineDialog(d.lines.find(x=>x.id===b.dataset.le)));
   main().querySelectorAll('[data-me]').forEach(b=>b.onclick=()=>mixDialog(d.mixes.find(x=>x.id===b.dataset.me)));
   $('#ck_addl').onclick=()=>lineDialog(null);$('#ck_addm').onclick=()=>mixDialog(null);
