@@ -110,6 +110,7 @@ function nightLog(d){const ev=[];
   for(const l of d.lines)if(l.status==='done'&&l.done_at){const diff=l.done_qty!=null&&l.qty!=null&&+l.done_qty!==+l.qty;
     ev.push({at:l.done_at,by:l.done_by,what:(l.kind==='header'?'':'✓ ')+l.item+(l.qty!=null?' – '+(diff?fmtNum(l.done_qty)+' of ':'')+qu(l.qty,l.unit):''),flag:diff?['paused',+l.done_qty<+l.qty?'less':'more']:(l.slot_end&&new Date(l.done_at).getTime()>endMs(cur.date,l.slot_end)?['late','after '+l.slot_end]:null)})}
   for(const t of d.temps){const m=d.mixes.find(x=>x.id===t.mix_id);ev.push({at:t.at,by:t.by_id,what:'🌡 '+(m?m.letter+' – ':'')+'tray '+t.tray+': '+fmtNum(t.temp)+' °C',flag:t.temp<75?['late','under 75']:t.temp<80?['paused','75–79']:['done','OK']})}
+  for(const m of d.mixes)if(m.actual&&m.actual.at)ev.push({at:m.actual.at,by:m.actual.by,what:'± Mix '+m.letter+': '+m.actual.note,flag:['paused','changed']});
   for(const m of d.mixes)if(m.status==='done'&&m.done_at)ev.push({at:m.done_at,by:m.done_by,what:'✓ Mix '+m.letter+' – '+m.name+' finished',flag:null});
   return ev.sort((a,b)=>String(a.at).localeCompare(String(b.at)))}
 function missing(d,date,now){const late=[];for(const l of d.lines){if(l.status==='done')continue;const e=endMs(date,l.slot_end);if(e&&now>e)late.push(l)}return late}
@@ -145,12 +146,14 @@ function draw(){const d=cur.data;if(!d)return;const {date,admin}=cur,now=Date.no
   if(!mixes.length)h+='<div class="empty">'+(admin?'No mixes yet – paste them below.':'No mixes for this night yet.')+'</div>';
   for(const m of mixes){const tr=lastTemps(d.temps,m.id),bad=tr.filter(t=>t.temp<75),ok=m.status==='done',next=(tr.reduce((a,t)=>Math.max(a,t.tray),0))+1;
     h+='<div class="card" style="margin:10px 0;'+(ok?'opacity:.6;':'')+'border:3px solid '+(ok?'#15A34A':bad.length?'#DC2626':'transparent')+'"><div class="row" style="gap:10px;align-items:center"><span style="'+letterStyle(m.letter)+';font-weight:900;font-size:26px;border-radius:10px;padding:6px 14px;min-width:56px;text-align:center">'+esc(m.letter||'·')+'</span><b style="font-size:18px;flex:1">'+esc(m.name)+'</b>'+(ok?'<span class="pill done">✓ Done</span>':'')+(admin?'<button data-me="'+m.id+'" aria-label="Edit or delete" style="min-width:52px;font-size:20px">✎</button>':'')+'</div>'+
-      '<table style="margin:8px 0;width:100%"><tbody>'+(m.ingredients||[]).map(i=>'<tr><td style="font-size:16px">'+esc(i.name)+'</td><td class="n" style="font-size:18px"><b>'+fmtNum(i.qty)+' '+esc(i.unit||'')+'</b></td></tr>').join('')+'</tbody></table>'+
+      '<table style="margin:8px 0;width:100%"><tbody>'+(m.ingredients||[]).map((i,k)=>{const a=m.actual&&m.actual.ing&&m.actual.ing[k],ch=a&&+a.qty!==+i.qty;
+        return '<tr><td style="font-size:16px">'+esc(i.name)+'</td><td class="n" style="font-size:18px">'+(ch?'<s class="mute" style="font-size:14px">'+fmtNum(i.qty)+'</s> <b style="color:#B45309">'+fmtNum(a.qty)+' '+esc(i.unit||'')+'</b>':'<b>'+fmtNum(i.qty)+' '+esc(i.unit||'')+'</b>')+'</td></tr>'}).join('')+'</tbody></table>'+
+      (m.actual&&m.actual.note?'<div class="small" style="color:#B45309;font-weight:700;margin:-4px 0 8px">± '+esc(m.actual.note)+' · '+esc(pName(m.actual.by)||'')+' '+hm(m.actual.at)+'</div>':'')+
       (m.instr?'<div style="font-weight:700;margin-bottom:8px">'+esc(m.instr)+'</div>':'')+
       '<div class="row" style="gap:6px;flex-wrap:wrap">'+tr.map(t=>{const c=tcol(t.temp);return '<button data-tt="'+m.id+'|'+t.tray+'" title="Measure this tray again" style="background:'+c.bg+';color:'+c.fg+';border:0;border-radius:10px;padding:8px 12px;font-weight:800">Tray '+t.tray+' · '+fmtNum(t.temp)+' °C · '+hm(t.at)+'</button>'}).join('')+'</div>'+
       (bad.length?'<div style="color:#DC2626;font-weight:800;margin-top:6px">Under 75 °C: keep cooking, then tap the red tray to measure again.</div>':'')+
       (ok?'<div style="margin-top:6px"><b>✓ '+hm(m.done_at)+'</b> · '+esc(pName(m.done_by)||'')+(admin?' · <button class="sm ghost" data-mreopen="'+m.id+'">Reopen</button>':'')+'</div>':
-       '<div class="row" style="gap:8px;margin-top:10px"><button data-tt="'+m.id+'|'+next+'" style="flex:1;min-height:58px;font-size:18px;background:#111827;color:#fff;border:0;border-radius:12px">🌡 Tray '+next+' temperature</button>'+(tr.length&&!bad.length?'<button class="go" data-mdone="'+m.id+'" style="flex:1;min-height:58px;font-size:18px">✓ All trays done</button>':'')+'</div>')+'</div>'}
+       '<div class="row" style="gap:8px;margin-top:10px"><button data-adj="'+m.id+'" style="min-height:58px;font-size:18px;border-radius:12px;padding:0 14px" aria-label="Change amount">± Amount</button><button data-tt="'+m.id+'|'+next+'" style="flex:1;min-height:58px;font-size:18px;background:#111827;color:#fff;border:0;border-radius:12px">🌡 Tray '+next+' temperature</button>'+(tr.length&&!bad.length?'<button class="go" data-mdone="'+m.id+'" style="flex:1;min-height:58px;font-size:18px">✓ All trays done</button>':'')+'</div>')+'</div>'}
   if(admin)h+='<div class="row" style="margin-top:10px"><button id="ck_addm">+ Add mix</button></div>';
   if(admin){const ev=nightLog(d);h+='<div class="row between" style="margin-top:30px"><h2 style="margin:0">🕒 What happened, hour by hour</h2>'+(ev.length?'<button id="ck_csv">⬇ CSV</button>':'')+'</div>'+
     (ev.length?'<div class="scroll" style="margin-top:8px"><table class="stack"><thead><tr><th>Time</th><th>What</th><th>Who</th><th></th></tr></thead><tbody>'+ev.map(e=>'<tr><td data-l="Time"><b>'+hm(e.at)+'</b></td><td data-l="What">'+esc(e.what)+'</td><td data-l="Who">'+esc(pName(e.by)||'')+'</td><td data-l="">'+(e.flag?'<span class="pill '+e.flag[0]+'">'+esc(e.flag[1])+'</span>':'')+'</td></tr>').join('')+'</tbody></table></div>':'<div class="empty">Nothing ticked yet this night.</div>')}
@@ -173,6 +176,7 @@ function draw(){const d=cur.data;if(!d)return;const {date,admin}=cur,now=Date.no
     act({t:'line',id:l.id,p:{status:'done',done_qty:null,done_by:me,done_at:new Date().toISOString()}});
     toast('✓ '+l.item,()=>act({t:'line',id:l.id,p:{status:'todo',done_qty:null,done_by:null,done_at:null}}))});
   main().querySelectorAll('[data-lq]').forEach(b=>b.onclick=()=>qtyDialog(d.lines.find(x=>x.id===b.dataset.lq)));
+  main().querySelectorAll('[data-adj]').forEach(b=>b.onclick=()=>adjustDialog(d.mixes.find(x=>x.id===b.dataset.adj)));
   main().querySelectorAll('[data-tt]').forEach(b=>b.onclick=()=>{const [id,tray]=b.dataset.tt.split('|');tempDialog(d.mixes.find(x=>x.id===id),+tray)});
   main().querySelectorAll('[data-mdone]').forEach(b=>b.onclick=()=>{const m=d.mixes.find(x=>x.id===b.dataset.mdone);act({t:'mix',id:m.id,p:{status:'done',done_by:me,done_at:new Date().toISOString()}});toast('✓ '+m.letter+' – '+m.name)});
   main().querySelectorAll('[data-mreopen]').forEach(b=>b.onclick=()=>act({t:'mix',id:b.dataset.mreopen,p:{status:'todo',done_by:null,done_at:null}}));
@@ -229,6 +233,39 @@ function mixDialog(m){const d=cur.data,dlg=$('#dlg'),isNew=!m;m=m||{letter:'',na
       const qm=q.match(/([\d.,]+)\s*([a-zA-Z]*)/);return {name:name.trim(),qty:qm?parseFloat(qm[1].replace(',','.')):null,unit:qm?normUnit(qm[2]):''}});
     const p={letter:g('#me_l').value.trim(),name:g('#me_n').value.trim(),ingredients,instr:g('#me_x').value.trim()};if(!p.name)return;
     try{if(isNew){p.sort=d.mixes.reduce((a,x)=>Math.max(a,x.sort||0),0)+1;p.date=cur.date;await DB.cookAddMix(p)}else await DB.cookUpdMix(m.id,p);toast('Saved: '+p.letter+' – '+p.name);load(cur.date)}catch(x){err(x)}};
+  dlg.returnValue='';dlg.showModal()}
+
+/* ---------- cook: change the amount of a mix – the app does the maths ---------- */
+const round=(v,u)=>/^(pcs|stk|can|box)$/i.test(u||'')?Math.round(v):Math.round(v*20)/20;   // pieces whole, kg / l to 50 g
+function adjustDialog(m){if(!m)return;const d=cur.data,dlg=$('#dlg'),base=(m.ingredients||[]).map(i=>({...i,qty:+i.qty}));
+  const prev=m.actual&&m.actual.ing?m.actual.ing.map(i=>+i.qty):base.map(i=>i.qty);let pick=0,newQ=prev[0];
+  const lineOf=name=>d.lines.find(l=>l.kind!=='header'&&key(l.item)===key(name));
+  const draw2=()=>{const f=base[pick].qty?newQ/base[pick].qty:1,res=base.map((i,k)=>k===pick?newQ:round(i.qty*f,i.unit));
+    const deltas=base.map((i,k)=>round(res[k]-prev[k],i.unit));
+    dlg.querySelector('#ad_tab').innerHTML=base.map((i,k)=>{const dd=round(res[k]-i.qty,i.unit);return '<tr><td>'+esc(i.name)+'</td><td class="n mute">'+fmtNum(i.qty)+'</td><td class="n"><b style="font-size:18px'+(dd?';color:#B45309':'')+'">'+fmtNum(res[k])+' '+esc(i.unit||'')+'</b>'+(dd?' <span class="small">('+(dd>0?'+':'')+fmtNum(dd)+')</span>':'')+'</td></tr>'}).join('');
+    const links=base.map((i,k)=>({k,l:lineOf(i.name),dd:deltas[k]})).filter(x=>x.l&&x.dd);
+    dlg.querySelector('#ad_links').innerHTML=links.length?'<div style="font-weight:800;margin:10px 0 4px">Night plan – did you also defrost / bring a different amount?</div>'+links.map(x=>{const now=x.l.done_qty!=null?+x.l.done_qty:+x.l.qty,to=round(now+x.dd,x.l.unit);
+      return '<label class="chk" style="display:flex;gap:8px;align-items:center;padding:6px 0"><input type="checkbox" data-adl="'+x.l.id+'|'+to+'" style="width:24px;height:24px"> Yes: <b>'+esc(x.l.item)+'</b> '+fmtNum(now)+' → <b>'+fmtNum(to)+' '+esc(x.l.unit||'')+'</b></label>'}).join('')+'<div class="small mute">Leave empty if the night plan amount stays the same.</div>':'';
+    dlg._res=res};
+  dlg.innerHTML='<form class="in" method="dialog" style="max-height:88vh;overflow:auto"><h2 style="margin-top:0"><span style="'+letterStyle(m.letter)+';border-radius:8px;padding:2px 10px">'+esc(m.letter)+'</span> '+esc(m.name)+'</h2>'+
+    '<div style="font-weight:800;margin-bottom:4px">1 · What changes?</div><div class="row" style="gap:6px;flex-wrap:wrap">'+base.map((i,k)=>'<button type="button" data-adi="'+k+'"'+(k===0?' class="pri"':'')+'>'+esc(i.name)+'</button>').join('')+'</div>'+
+    '<div style="font-weight:800;margin:12px 0 4px">2 · How much?</div><div class="row" style="gap:6px;flex-wrap:wrap">'+[-2,-1.5,-1,-0.5,0.5,1,1.5,2].map(v=>'<button type="button" data-adv="'+v+'" style="min-width:60px;min-height:46px;font-size:17px;font-weight:800">'+(v>0?'+':'')+v+'</button>').join('')+'</div>'+
+    '<div class="row" style="gap:8px;align-items:center;margin-top:8px"><span>New amount:</span><input id="ad_q" type="number" inputmode="decimal" step="any" style="width:120px;font-size:22px;text-align:center"><b id="ad_u"></b></div>'+
+    '<div style="font-weight:800;margin:12px 0 4px">3 · The app calculates the rest</div><table style="width:100%"><thead><tr><th></th><th class="n">Plan</th><th class="n">Now</th></tr></thead><tbody id="ad_tab"></tbody></table><div id="ad_links"></div>'+
+    '<div class="row" style="margin-top:12px"><button class="go" value="ok" style="flex:1;min-height:56px;font-size:18px">✓ Save</button><button value="cancel" formnovalidate style="min-height:56px">Cancel</button>'+(m.actual?'<button type="button" id="ad_reset" style="min-height:56px">Back to plan</button>':'')+'</div></form>';
+  const q=dlg.querySelector('#ad_q'),setPick=k=>{pick=k;newQ=prev[k];q.value=fmtNum(newQ);dlg.querySelector('#ad_u').textContent=base[k].unit||'';dlg.querySelectorAll('[data-adi]').forEach(b=>b.classList.toggle('pri',+b.dataset.adi===k));draw2()};
+  dlg.querySelectorAll('[data-adi]').forEach(b=>b.onclick=()=>setPick(+b.dataset.adi));
+  dlg.querySelectorAll('[data-adv]').forEach(b=>b.onclick=()=>{newQ=Math.max(0,round(newQ+ +b.dataset.adv,base[pick].unit));q.value=fmtNum(newQ);draw2()});
+  q.oninput=()=>{const v=parseFloat(String(q.value).replace(',','.'));if(v>=0){newQ=v;draw2()}};
+  if(dlg.querySelector('#ad_reset'))dlg.querySelector('#ad_reset').onclick=()=>{dlg.close();act({t:'mix',id:m.id,p:{actual:null}});toast('Back to the planned amounts')};
+  setPick(0);
+  dlg.onclose=()=>{if(dlg.returnValue!=='ok')return;const res=dlg._res;const ch=base.map((i,k)=>({i,k,dd:round(res[k]-i.qty,i.unit)})).filter(x=>x.dd);
+    if(!ch.length){act({t:'mix',id:m.id,p:{actual:null}});return}
+    const note=ch.map(x=>x.i.name+' '+(x.dd>0?'+':'')+fmtNum(x.dd)+' '+(x.i.unit||'')).join(', ');
+    act({t:'mix',id:m.id,p:{actual:{ing:base.map((i,k)=>({name:i.name,qty:res[k],unit:i.unit})),note,by:st.me.id,at:new Date().toISOString()}}});
+    dlg.querySelectorAll('[data-adl]:checked').forEach(c=>{const [id,to]=c.dataset.adl.split('|'),l=d.lines.find(x=>x.id===id);if(!l)return;
+      act({t:'line',id,p:{status:'done',done_qty:+to,done_by:l.done_by||st.me.id,done_at:l.done_at||new Date().toISOString()}})});
+    toast('± '+m.letter+': '+note)};
   dlg.returnValue='';dlg.showModal()}
 
 /* ---------- dialogs: big buttons, few taps ---------- */
