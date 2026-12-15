@@ -306,7 +306,20 @@ function carryCard(d){const t=today();
     return '<div class="card ask"><h3>'+open.length+' unfinished task'+(open.length>1?'s':'')+' on this day</h3>'+esc(open.slice(0,6).map(x=>x.item).join(', '))+(open.length>6?' +'+(open.length-6)+' more':'')+'<div style="margin-top:10px"><button class="pri" id="carryBtn">Move them to today</button></div></div>'}
   if(d!==t||!st.carry||!st.carry.length)return'';
   const days=[...new Set(st.carry.map(x=>x.date))].sort().map(dayLabel).join(', ');
-  return '<div class="card ask"><h3>'+st.carry.length+' unfinished task'+(st.carry.length>1?'s':'')+' from '+esc(days)+'</h3>'+esc(st.carry.slice(0,6).map(x=>x.item).join(', '))+(st.carry.length>6?' +'+(st.carry.length-6)+' more':'')+'<div style="margin-top:10px"><button class="pri" id="carryBtn">Move them to today</button></div></div>'}
+  // one line per task: close it as done (with the real quantity, 0 allowed) or remove it
+  return '<div class="card ask"><h3>'+st.carry.length+' unfinished task'+(st.carry.length>1?'s':'')+' from '+esc(days)+'</h3><p class="small" style="margin:0 0 8px">Forgotten in the app or really not done? Close each one, or move them all to today.</p>'+
+    st.carry.map(x=>'<div class="row between" style="gap:6px;padding:6px 0;border-top:1px solid #0001"><span><b>'+esc(x.item)+'</b> '+(x.qty!=null&&act(x)!=='task'?fmtNum(x.qty)+' '+esc(act(x)==='dressing'?'cups':x.unit||''):'')+' <span class="small mute">'+esc(dayLabel(x.date))+(x.assignee?' · '+esc(pName(x.assignee)):'')+'</span></span><span class="row" style="gap:6px"><button class="sm go" data-cdone="'+x.id+'">✓ Done…</button><button class="sm" data-crm="'+x.id+'">✕ Remove</button></span></div>').join('')+
+    '<div style="margin-top:10px"><button class="pri" id="carryBtn">Move all to today</button></div></div>'}
+function carryDone(x){const dlg=$('#dlg'),isT=act(x)==='task'||x.qty==null,isD=act(x)==='dressing';
+  dlg.innerHTML='<form class="in" method="dialog"><h2 style="margin-top:0">'+esc(x.item)+'</h2><p class="mute" style="margin-top:0">'+esc(dayLabel(x.date))+(isT?'':' · planned '+fmtNum(x.qty)+' '+esc(isD?'cups':x.unit||''))+'</p>'+
+    (isT?'':'<label>'+(isD?'Cups really made':'How much was really made?')+'<div class="row" style="gap:8px"><input id="cd_q" type="number" inputmode="decimal" step="any" value="'+esc(x.qty)+'" style="flex:1;font-size:22px"><button type="button" id="cd_0">0 – nothing</button></div></label>'+(isD?'<p class="small mute">Only what you write here goes into the dressing stock. 0 = nothing is added.</p>':''))+
+    '<label>Done by<select id="cd_w"><option value="">Not known</option>'+activePeople().map(p=>'<option value="'+p.id+'"'+(p.id===(x.worker||x.assignee)?' selected':'')+'>'+esc(p.name)+'</option>').join('')+'</select></label>'+
+    '<div class="row" style="margin-top:12px"><button class="go" value="ok">✓ Close as done</button><button value="cancel" formnovalidate>Cancel</button></div></form>';
+  if(!isT)dlg.querySelector('#cd_0').onclick=()=>{dlg.querySelector('#cd_q').value=0};
+  dlg.onclose=async()=>{if(dlg.returnValue!=='ok')return;const q=isT?null:parseFloat(String(dlg.querySelector('#cd_q').value).replace(',','.'));if(!isT&&!(q>=0))return toast('Write the quantity.');
+    try{await DB.updateTask(x.id,{status:'done',done_qty:q,finished_at:new Date().toISOString(),worker:dlg.querySelector('#cd_w').value||null,op_note:((x.op_note?x.op_note+'\n':'')+'Closed by the manager on '+dayLabel(today())).trim()});
+      st.carry=(st.carry||[]).filter(y=>y.id!==x.id);toast('Closed: '+x.item+(isT?'':' – '+fmtNum(q)));render()}catch(e){err(e)}};
+  dlg.returnValue='';dlg.showModal()}
 async function loadCarry(){if(!isAdmin()||st.loadedDay!==today())return;try{const ts=await DB.tasksRange(addDays(today(),-3),addDays(today(),-1));st.carry=ts.filter(x=>x.status!=='done');render()}catch(e){console.warn(e)}}
 async function moveUnfinished(){const t=today(),from=st.day<t?st.tasks.filter(x=>x.status!=='done'):(st.carry||[]);if(!from.length)return;
   const b=$('#carryBtn');if(b)b.disabled=true;let n=0;
@@ -396,7 +409,10 @@ function dressBlock(){const ds=st.tasks.filter(t=>act(t)==='dressing');if(!ds.le
   ds.map(t=>{const d=t.status==='done',q=+t.done_qty||0;return '<tr><td data-l="Dressing"><b>'+esc(t.item)+'</b></td><td data-l="Min cups" class="n">'+fmtNum(t.qty)+'</td><td data-l="Cups filled" class="n">'+(d?'<b>'+fmtNum(q)+'</b>'+(q<+t.qty?' <span class="pill paused">below min</span>':''):'')+'</td><td data-l="Status"><span class="pill '+t.status+'">'+({todo:'Not started',doing:'In progress',paused:'Paused',done:'Done'})[t.status]+'</span></td>'+''+'</tr>'}).join('')+'</tbody></table></div>'+
   '<div class="row" style="margin-top:10px"><a href="#/admin/dressings" class="pill" style="text-decoration:none;padding:8px 14px">Dressing stock ›</a><span class="small mute">Cups filled go into the stock automatically.</span></div>'}
 
-function bindBoard(){const m=main();m.querySelectorAll('[data-area]').forEach(b=>b.onclick=()=>{st.boardArea=b.dataset.area;render()});if($('#carryBtn'))$('#carryBtn').onclick=moveUnfinished;bindHelp();bindPush();
+function bindBoard(){const m=main();m.querySelectorAll('[data-area]').forEach(b=>b.onclick=()=>{st.boardArea=b.dataset.area;render()});if($('#carryBtn'))$('#carryBtn').onclick=moveUnfinished;
+  m.querySelectorAll('[data-cdone]').forEach(b=>b.onclick=()=>carryDone((st.carry||[]).find(x=>x.id===b.dataset.cdone)||st.tasks.find(x=>x.id===b.dataset.cdone)));
+  m.querySelectorAll('[data-crm]').forEach(b=>b.onclick=async()=>{if(!b.dataset.sure){b.dataset.sure=1;b.textContent='Sure?';setTimeout(()=>{b.textContent='✕ Remove';delete b.dataset.sure},3000);return}
+    const x=(st.carry||[]).find(y=>y.id===b.dataset.crm);try{await DB.deleteTask(b.dataset.crm);st.carry=(st.carry||[]).filter(y=>y.id!==b.dataset.crm);toast('Removed'+(x?': '+x.item:''));render()}catch(e){err(e)}});bindHelp();bindPush();
   m.querySelectorAll('[data-aday]').forEach(b=>b.onclick=()=>go('#/admin/day/'+b.dataset.aday));
   $('#dpick').onchange=e=>{if(e.target.value)go('#/admin/day/'+e.target.value)};
   $('#newT').onclick=()=>taskDialog(null);
