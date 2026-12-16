@@ -203,14 +203,16 @@ function ticket(t,ro){const me=st.me.id,b=st.busy.has(t.id)?' disabled':'',other
   const helpB=t.help_status==='open'||t.status==='done'||other||open(t)?'':'<button class="sm" data-a="help" data-id="'+t.id+'" aria-label="Ask for help">🆘 Help</button>';
   const extra=helpB+'<button class="sm" data-open="'+t.id+'" aria-label="Notes and photos">📝'+(ph?' 📷'+ph:'')+'</button>';
   const helping=t.helper===me&&t.assignee!==me&&t.worker!==me;
+  // started by mistake (or can't do it after all) → back to "Not started"
+  const undoB='<button class="sm ghost" data-a="undo" data-id="'+t.id+'"'+b+'>↩ Not started</button>';
   if(ro)a='<span class="pill '+t.status+'">'+({todo:'Not started',doing:'In progress',paused:'Paused',done:'Done'})[t.status]+'</span>'+(t.status==='done'?'<span class="mute small">'+esc(pName(t.worker))+'</span>':'');
   else if(helping&&t.status!=='done')a='<span><b>You are helping '+esc(pName(t.worker||t.assignee))+'.</b> Work on it together – they tick it at the end and pick you in “Done with”.</span><button class="sm" data-open="'+t.id+'" aria-label="Notes and photos">📝</button>';
   else if(t.status==='todo'&&open(t)&&!t.urgent&&!['cook','boil'].includes(act(t))&&st.ownLeft>0)a='<span class="mute" style="font-weight:700">🔒 After your own tasks</span>'+extra;
   else if(t.status==='todo')a='<button class="pri" data-a="start" data-id="'+t.id+'"'+b+'>'+(open(t)?'Take it':'Start')+'</button>'+(act(t)==='task'?'<button class="go" data-a="fin" data-id="'+t.id+'"'+b+'>Done</button>':'')+extra;
   else if(t.status==='doing'&&other)a='<span class="mute">In progress · '+esc(pName(t.worker))+'</span>';
-  else if(t.status==='doing')a='<span class="clock" data-clock="'+t.id+'">'+fmtDur(elapsed(t))+'</span><button data-a="pause" data-id="'+t.id+'"'+b+'>Pause</button><button class="go" data-a="fin" data-id="'+t.id+'"'+b+'>Finish</button>'+extra;
+  else if(t.status==='doing')a='<span class="clock" data-clock="'+t.id+'">'+fmtDur(elapsed(t))+'</span><button data-a="pause" data-id="'+t.id+'"'+b+'>Pause</button><button class="go" data-a="fin" data-id="'+t.id+'"'+b+'>Finish</button>'+extra+undoB;
   else if(t.status==='paused'&&other)a='<span class="mute">Paused · '+esc(pName(t.worker))+'</span>';
-  else if(t.status==='paused')a='<span class="mute">Paused at '+fmtDur(elapsed(t))+'</span><button class="pri" data-a="start" data-id="'+t.id+'"'+b+'>Resume</button><button class="go" data-a="fin" data-id="'+t.id+'"'+b+'>Finish</button>'+extra;
+  else if(t.status==='paused')a='<span class="mute">Paused at '+fmtDur(elapsed(t))+'</span><button class="pri" data-a="start" data-id="'+t.id+'"'+b+'>Resume</button><button class="go" data-a="fin" data-id="'+t.id+'"'+b+'>Finish</button>'+extra+undoB;
   else a='<span class="pill done">Done'+(act(t)==='dressing'?' · '+fmtNum(t.done_qty)+' cups':act(t)==='task'?'':' · '+fmtNum(t.done_qty)+' '+esc(t.unit||''))+' · '+hm(t.finished_at)+(other?' · '+esc(pName(t.worker)):'')+(t.partner?' · with '+esc(pName(t.partner))+(t.partner_status==='pending'?' (waiting)':t.partner_status==='declined'?' (declined)':''):'')+'</span>'+extra;
   if(st.helping===t.id){
     a='<div class="finish"><b>Ask for help with this task</b><label>Why?<select id="hr">'+['Too much for one person','Won’t make the ready-by time','Missing ingredient or equipment','Other'].map(x=>'<option>'+x+'</option>').join('')+'</select></label>'+
@@ -245,6 +247,8 @@ function bindTickets(){main().querySelectorAll('[data-fall]').forEach(b=>b.oncli
   if(b.dataset.open)return go('#/task/'+b.dataset.open);
   const t=st.tasks.find(x=>x.id===b.dataset.id),a=b.dataset.a;
   if(a==='start'&&t)startTask(t);else if(a==='pause'&&t)pauseTask(t);
+  else if(a==='undo'&&t){if(!b.dataset.sure){b.dataset.sure=1;b.textContent='Sure? Back to not started';b.classList.add('pri');setTimeout(()=>{if(b.isConnected){delete b.dataset.sure;b.textContent='↩ Not started';b.classList.remove('pri')}},4000);return}
+    const prev={status:t.status,worker:t.worker,segments:t.segments,started_at:t.started_at};upd(t.id,{status:'todo',worker:null,segments:[],started_at:null}).then(()=>toast(t.item+' is back to not started.',()=>upd(t.id,prev)))}
   else if(a==='fin'&&t){st.finishing=t.id;st.fall=null;st.helping=null;render();setTimeout(()=>{const f=$('#fq');if(f){f.focus();f.select()}},30)}
   else if(a==='conf'&&t&&t.area==='cleaning'){const cl=$('#fcl').value.trim(),all=st.fall,nt=($('#fnot')||{}).value||'';
     if(!cl)return ferr('Write what you cleaned.',$('#fcl'));if(!all)return ferr('Tap “Everything” or “Not everything”.');if(all==='no'&&!nt.trim())return ferr('Write what was not cleaned, and why.',$('#fnot'));
@@ -360,18 +364,25 @@ async function moveUnfinished(){const t=today(),from=st.day<t?st.tasks.filter(x=
 
 /* help requests (admin) */
 const helpOpen=()=>st.tasks.filter(t=>t.help_status==='open'&&t.status!=='done');
+// a started task handed to someone else (or Anyone): back to "Not started", the time already worked stays on it
+function handPatch(t,who){const seg=(t.segments||[]).map(x=>({...x}));if(seg.length&&!seg[seg.length-1].e)seg[seg.length-1].e=Date.now();
+  const from=t.worker?pName(t.worker):'';const p={assignee:who,worker:null,status:'todo',segments:seg};if((t.team||[]).length)p.team=null;
+  if(from&&t.worker!==who)p.note=((t.note||'')+(t.note?' · ':'')+'Started by '+from+(seg.length?' ('+fmtDur(seg.reduce((a,x)=>a+(x.e-x.s),0))+')':'')).trim();return p}
 function helpCards(){const hs=helpOpen();if(!hs.length)return'';
   return hs.map(t=>{const owner=t.worker||t.assignee;const ppl=activePeople().filter(p=>p.id!==owner).map(p=>{const cur=st.tasks.find(x=>x.worker===p.id&&x.status==='doing');return '<option value="'+p.id+'">'+esc(p.name)+(cur?' (busy: '+esc(cur.item)+')':'')+'</option>'}).join('');
     return '<div class="card alert"><h3>🆘 '+esc(pName(owner)||'Someone')+' needs help · '+hm(t.help_at)+'</h3><b>'+tag(t)+esc(t.item)+'</b> '+qtyTxt(t)+(t.ready_by?' · ready by '+esc(t.ready_by):'')+'<div style="margin:6px 0">“'+esc(t.help_note||'')+'”</div>'+
-      '<div class="form" style="margin-top:8px"><label>Who helps?<select id="hw_'+t.id+'"><option value="">Choose a person…</option>'+ppl+'</select></label>'+(act(t)==='task'?'':'<label>Or give them part ('+esc(act(t)==='dressing'?'cups':t.unit||'')+')<input id="hq_'+t.id+'" type="number" step="any" inputmode="decimal" placeholder="e.g. '+fmtNum((+t.qty||0)/2)+'"></label>')+'</div>'+
+      '<div class="form" style="margin-top:8px"><label>Who helps?<select id="hw_'+t.id+'"><option value="">Choose a person…</option><option value="__anyone">👥 Anyone (open for everyone)</option>'+ppl+'</select></label>'+(act(t)==='task'?'':'<label>Or give them part ('+esc(act(t)==='dressing'?'cups':t.unit||'')+')<input id="hq_'+t.id+'" type="number" step="any" inputmode="decimal" placeholder="e.g. '+fmtNum((+t.qty||0)/2)+'"></label>')+'</div>'+
       '<div class="row" style="margin-top:10px"><button class="pri" data-hs="'+t.id+'">Send help</button>'+(act(t)==='task'?'':'<button data-hsplit="'+t.id+'">Give part as own task</button>')+'<button data-hno="'+t.id+'">No help needed</button></div></div>'}).join('')}
 function bindHelp(){const m=main();
-  m.querySelectorAll('[data-hs]').forEach(b=>b.onclick=async()=>{const id=b.dataset.hs,w=$('#hw_'+id).value;if(!w){banner('Choose who helps first.','warn');return}banner('');await upd(id,{help_status:'sent',helper:w});DB.notify({kind:'helper',task_id:id});toast(pName(w)+' is sent to help.')});
+  m.querySelectorAll('[data-hs]').forEach(b=>b.onclick=async()=>{const id=b.dataset.hs,w=$('#hw_'+id).value;if(!w){banner('Choose who helps first.','warn');return}banner('');
+    if(w==='__anyone'){const t=st.tasks.find(x=>x.id===id),own=pName(t.worker||t.assignee)||'a colleague';
+      try{const nw=await DB.insertTasks([{date:t.date,sort:(t.sort||0),item:'Help '+own+': '+t.item,qty:0,unit:'',action:'task',area:t.area||'prep',assignee:null,note:t.help_note||'',urgent:true,ready_by:t.ready_by}]);
+        await upd(id,{help_status:'sent',helper:null});DB.notify({kind:'tasks',mode:'new',task_ids:nw.map(x=>x.id)});toast('Open for everyone – the first one free takes it.');refresh()}catch(e){err(e)}return}await upd(id,{help_status:'sent',helper:w});DB.notify({kind:'helper',task_id:id});toast(pName(w)+' is sent to help.')});
   m.querySelectorAll('[data-hno]').forEach(b=>b.onclick=()=>upd(b.dataset.hno,{help_status:'closed'}));
   m.querySelectorAll('[data-hsplit]').forEach(b=>b.onclick=async()=>{const id=b.dataset.hsplit,t=st.tasks.find(x=>x.id===id),w=$('#hw_'+id).value,q=parseFloat(String($('#hq_'+id).value).replace(',','.'));
-    if(!w){banner('Choose who helps first.','warn');return}if(!(q>0)||q>=+t.qty){banner('Enter a part smaller than '+fmtNum(t.qty)+' '+(t.unit||''),'warn');return}banner('');
-    try{await DB.insertTasks([{date:t.date,sort:(t.sort||0),item:t.item,qty:q,unit:t.unit,action:t.action,assignee:w,note:'Help for '+pName(t.worker||t.assignee),urgent:t.urgent,ready_by:t.ready_by}]);
-      await upd(id,{qty:Math.round((+t.qty-q)*1000)/1000,help_status:'closed',helper:w});toast(fmtNum(q)+' '+(t.unit||'')+' moved to '+pName(w)+'.');DB.notify({kind:'helper',task_id:id});refresh()}catch(e){err(e)}})}
+    if(!w){banner('Choose who helps first.','warn');return}const any=w==='__anyone';if(!(q>0)||q>=+t.qty){banner('Enter a part smaller than '+fmtNum(t.qty)+' '+(t.unit||''),'warn');return}banner('');
+    try{await DB.insertTasks([{date:t.date,sort:(t.sort||0),item:t.item,qty:q,unit:t.unit,action:t.action,assignee:any?null:w,area:t.area||'prep',note:'Help for '+pName(t.worker||t.assignee),urgent:any?true:t.urgent,ready_by:t.ready_by}]).then(nw=>{if(any)DB.notify({kind:'tasks',mode:'new',task_ids:nw.map(x=>x.id)});return nw});
+      await upd(id,{qty:Math.round((+t.qty-q)*1000)/1000,help_status:'closed',helper:any?null:w});toast(fmtNum(q)+' '+(t.unit||'')+' moved to '+(any?'Anyone':pName(w))+'.');if(!any)DB.notify({kind:'helper',task_id:id});refresh()}catch(e){err(e)}})}
 function helpAlert(){if(!isAdmin())return;if(!st.helpSeen){st.helpSeen=new Set()}
   const fresh=[];for(const t of helpOpen()){const k=t.id+(t.help_at||'');if(st.helpSeen.has(k))continue;st.helpSeen.add(k);fresh.push((pName(t.worker||t.assignee)||'Someone')+' needs help: '+t.item)}
   if(!fresh.length)return;toast('🆘 '+(fresh.length===1?fresh[0]:fresh.length+' help requests – see the red cards'));
@@ -425,7 +436,7 @@ function renderBoard(){const d=st.day,ar=st.boardArea||'all',ts=ar==='all'?st.ta
     '<td data-l="Task"><select data-ty="'+t.id+'" aria-label="Type">'+Object.entries(ACT).map(([k,v])=>'<option value="'+k+'"'+(k===act(t)?' selected':'')+'>'+v+'</option>').join('')+'</select> <button class="ghost" data-edit="'+t.id+'" style="font-weight:800;text-align:left">'+esc(t.item)+'</button>'+
       '<div class="meta" style="display:flex;gap:4px;flex-wrap:wrap">'+(t.urgent?'<span class="pill urgent">Urgent</span>':'')+readyChip(t)+(t.recurring_id?'<span class="pill">Repeats</span>':'')+helpChip(t)+(t.note&&t.area!=='catering'?'<span class="small" style="font-weight:700">📋 '+esc(t.note)+'</span>':'')+(t.area==='cleaning'&&t.op_note?'<div class="small" style="flex-basis:100%;white-space:pre-line;'+(/NOT cleaned/.test(t.op_note)?'color:var(--red);font-weight:700':'')+'">'+esc(t.op_note)+'</div>':t.op_note?'<span class="pill" title="'+esc(t.op_note)+'">📝 note</span>':'')+((t.photos||[]).length?'<button class="ghost" data-open="'+t.id+'">📷 '+t.photos.length+'</button>':'')+(t.partner?'<span class="pill">with '+esc(pName(t.partner))+' ('+esc(t.partner_status)+')</span>':'')+'</div></td>'+
     '<td data-l="Qty" class="n">'+(act(t)==='task'||t.qty==null||t.area==='cleaning'?'':(isD?'<span class="small mute">min </span>':'')+esc(fmtNum(t.qty))+' '+esc(u)+(t.status==='done'&&t.done_qty!=null&&+t.done_qty!==+t.qty?'<div class="small"><b>'+(isD?'filled ':'made ')+esc(fmtNum(t.done_qty))+'</b>'+(+t.done_qty<+t.qty?' <span class="pill paused">below</span>':'')+'</div>':''))+'</td>'+
-    '<td data-l="Assigned">'+(t.status==='todo'?(teamTxt(t)?'<div class="small"><b>👥 '+esc(teamTxt(t))+'</b></div>':'')+'<select data-as="'+t.id+'" aria-label="Assigned to">'+(teamTxt(t)?'<option value="__team" selected>Team</option>':'')+opts(teamTxt(t)?'__x':t.assignee)+'</select>':esc(pName(t.worker||t.assignee)))+'</td>'+
+    '<td data-l="Assigned">'+(t.status==='doing'||t.status==='paused'?'<div class="small"><b>'+esc(pName(t.worker||t.assignee))+'</b> '+(t.status==='doing'?'working':'paused')+'</div><select data-ho="'+t.id+'" aria-label="Hand over to"><option value="">Hand over to…</option><option value="__anyone">Anyone</option>'+activePeople().filter(p=>p.id!==t.worker).map(p=>'<option value="'+p.id+'">'+esc(p.name)+'</option>').join('')+'</select>':t.status==='todo'?(teamTxt(t)?'<div class="small"><b>👥 '+esc(teamTxt(t))+'</b></div>':'')+'<select data-as="'+t.id+'" aria-label="Assigned to">'+(teamTxt(t)?'<option value="__team" selected>Team</option>':'')+opts(teamTxt(t)?'__x':t.assignee)+'</select>':esc(pName(t.worker||t.assignee)))+'</td>'+
     '<td data-l="Status"><span class="pill '+t.status+'">'+s+'</span></td><td data-l="Started" class="n">'+hm(t.started_at)+'</td>'+
     '<td data-l="Time" class="n">'+(t.status==='todo'?'':t.status==='done'?fmtNum(t.minutes)+' min':'<span data-clock="'+t.id+'">'+fmtDur(elapsed(t))+'</span>')+'</td><td data-l="min/unit" class="n">'+(r?fmtNum(r):'')+'</td>'+
     '<td data-l=""><div class="btns">'+(t.status!=='done'?'<button class="go" data-fin="'+t.id+'" title="Mark as done" aria-label="Mark as done">✓ Done</button>':'<button data-reopen="'+t.id+'">Reopen</button>')+'<button data-dup="'+t.id+'" title="Duplicate" aria-label="Duplicate">⧉</button><button data-del="'+t.id+'" aria-label="Delete task">✕</button></div></td></tr>'};
@@ -456,6 +467,8 @@ function bindBoard(){const m=main();m.querySelectorAll('[data-area]').forEach(b=
   $('#newT').onclick=()=>taskDialog(null);
   m.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>taskDialog(st.tasks.find(t=>t.id===b.dataset.edit)));
   m.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>go('#/task/'+b.dataset.open));
+  m.querySelectorAll('[data-ho]').forEach(s=>s.onchange=async()=>{const t=st.tasks.find(x=>x.id===s.dataset.ho);if(!t||!s.value)return;const who=s.value==='__anyone'?null:s.value;
+    await upd(t.id,handPatch(t,who));DB.notify({kind:'tasks',mode:'new',task_ids:[t.id]});toast(t.item+' handed over to '+(who?pName(who):'Anyone')+'.')});
   m.querySelectorAll('[data-as]').forEach(s=>s.onchange=()=>{const t=st.tasks.find(x=>x.id===s.dataset.as)||{};if(s.value==='__team')return;const p={assignee:s.value||null};if((t.team||[]).length)p.team=null;return upd(s.dataset.as,p).then(()=>DB.notify({kind:'tasks',mode:'new',task_ids:[s.dataset.as]}))});
   m.querySelectorAll('[data-ty]').forEach(s=>s.onchange=()=>setType(st.tasks.find(t=>t.id===s.dataset.ty),s.value));
   m.querySelectorAll('[data-dup]').forEach(b=>b.onclick=async()=>{const t=st.tasks.find(x=>x.id===b.dataset.dup);const max=Math.max(0,...st.tasks.map(x=>x.sort||0));
@@ -468,10 +481,10 @@ function bindBoard(){const m=main();m.querySelectorAll('[data-area]').forEach(b=
   if($('#selDel'))$('#selDel').onclick=async e=>{const b=e.target,ids=[...st.sel];if(!ids.length)return;
     if(!b.dataset.sure){b.dataset.sure=1;b.textContent='Sure? Delete '+ids.length+' task'+(ids.length>1?'s':'');setTimeout(()=>{if(b.isConnected){b.textContent='🗑 Delete selected';delete b.dataset.sure}},4000);return}
     b.disabled=true;let n=0;for(const id of ids){try{await DB.deleteTask(id);n++;st.sel.delete(id)}catch(x){err(x);break}}toast(n+' task'+(n===1?'':'s')+' deleted (kept in history)');refresh()};
-  if($('#selWho'))$('#selWho').onchange=async e=>{const v=e.target.value;if(!v)return;const ids=[...st.sel].filter(id=>{const t=st.tasks.find(x=>x.id===id);return t&&t.status==='todo'});
-    if(!ids.length){toast('Only tasks not started yet can be reassigned.');e.target.value='';return}const who=v==='__anyone'?null:v;let n=0;
-    for(const id of ids){const t=st.tasks.find(x=>x.id===id),p={assignee:who};if((t.team||[]).length)p.team=null;try{await DB.updateTask(id,p);n++}catch(x){err(x);break}}
-    if(who)DB.notify({kind:'tasks',mode:'new',task_ids:ids.slice(0,n)});st.sel.clear();toast(n+' task'+(n===1?'':'s')+' assigned to '+(who?pName(who):'Anyone'));refresh()};
+  if($('#selWho'))$('#selWho').onchange=async e=>{const v=e.target.value;if(!v)return;const ids=[...st.sel].filter(id=>{const t=st.tasks.find(x=>x.id===id);return t&&t.status!=='done'});
+    if(!ids.length){toast('Done tasks cannot be reassigned.');e.target.value='';return}const who=v==='__anyone'?null:v;let n=0;
+    for(const id of ids){const t=st.tasks.find(x=>x.id===id),p=t.status==='todo'?{assignee:who}:handPatch(t,who);if(t.status==='todo'&&(t.team||[]).length)p.team=null;try{await DB.updateTask(id,p);n++}catch(x){err(x);break}}
+    DB.notify({kind:'tasks',mode:'new',task_ids:ids.slice(0,n)});st.sel.clear();toast(n+' task'+(n===1?'':'s')+' assigned to '+(who?pName(who):'Anyone'));refresh()};
   m.querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{if(!b.dataset.sure){b.dataset.sure=1;b.textContent='Sure?';setTimeout(()=>{b.textContent='✕';delete b.dataset.sure},3000);return}
     const t=st.tasks.find(x=>x.id===b.dataset.del);try{await DB.deleteTask(t.id);toast('Deleted: '+t.item+' (kept in history)');refresh()}catch(e){err(e)}});
   m.querySelectorAll('[data-mv]').forEach(b=>b.onclick=()=>{const [id,dir]=b.dataset.mv.split('|');const grp=b.closest('[data-grp]').dataset.grp;const g=(boardGroups(st.tasks).find(x=>x[0]===grp)||[,,[]])[2];
