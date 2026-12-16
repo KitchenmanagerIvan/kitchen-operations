@@ -82,6 +82,8 @@ window.PrepDB={
   async deleteMessage(id){S.messages=S.messages.filter(m=>m.id!==id);emit()},
   async handovers(limit){return clone(S.handovers).sort((a,b)=>b.created_at.localeCompare(a.created_at)).slice(0,limit||5)},
   async addHandover(body,date){S.handovers.push({id:uid(),date,body,author:me&&me.id,created_at:new Date().toISOString()});emit()},
+  async getSetting(key){return clone((S.settings||{})[key]??null)},
+  async setSetting(key,value){S.settings=S.settings||{};S.settings[key]=clone(value);save();return value},
   async dressingNames(){return clone(S.dressing_names)},
   async setDressingName(name,on){name=name.trim().toLowerCase();S.dressing_names=S.dressing_names.filter(n=>n!==name);if(on)S.dressing_names.push(name);save()},
   async dressingMoves(){syncMoves();return clone(S.moves).sort((a,b)=>a.date.localeCompare(b.date)||a.created_at.localeCompare(b.created_at))},

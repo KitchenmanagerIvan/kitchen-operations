@@ -32,6 +32,8 @@ window.PrepDB={
   async deleteMessage(id){chk(await sb.from('messages').delete().eq('id',id))},
   async handovers(limit){return chk(await sb.from('handovers').select('*').order('created_at',{ascending:false}).limit(limit||5))},
   async addHandover(body,date){chk(await sb.from('handovers').insert({body,date,author:me&&me.id}))},
+  async getSetting(key){const r=chk(await sb.from('app_settings').select('value').eq('key',key).maybeSingle());return r?r.value:null},
+  async setSetting(key,value){chk(await sb.from('app_settings').upsert({key,value,updated_at:new Date().toISOString()}));return value},
   async dressingNames(){return chk(await sb.from('dressing_names').select('name')).map(r=>r.name)},
   async setDressingName(name,on){name=name.trim().toLowerCase().replace(/\s+/g,' ');name=name.replace(/\bdressings?\b/g,' ').replace(/\s+/g,' ').trim()||name;if(on)chk(await sb.from('dressing_names').upsert({name}));else chk(await sb.from('dressing_names').delete().eq('name',name))},
   async dressingMoves(){const out=[];for(let i=0;;i+=1000){const d=chk(await sb.from('dressing_moves').select('*').order('date').order('created_at').range(i,i+999));out.push(...d);if(d.length<1000)break}return out.map(m=>(m.qty=+m.qty,m))},

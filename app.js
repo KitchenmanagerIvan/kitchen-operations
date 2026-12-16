@@ -15,7 +15,7 @@ const isAdmin=()=>!!(st.me&&st.me.is_admin);
 
 /* ---------------- task helpers ---------------- */
 const ACT={cut:'Cut',cook:'Cook',dressing:'Dressing',tray:'Trays',assemble:'Assemble',vacuum:'Vacuum',clean:'Clean',boil:'Boil',open:'Open',defrost:'Defrost',pcs:'Pcs',task:'Task'};
-const PCS=/^(pcs|pc|uds|ud|stk|x)$/i, CUPS=/^cups?$/i, CK=/(^|\s)cook(?=\s|$)/i, TRAY=/^trays?$/i, ASM=/^assembl(e|ing|y)\b/i, VAC=/(^|\s)(vacuum|vacum|vaccum|vakuum|vac)(?=\s|$)/i, CLN=/^clean(ing)?\b/i, DR=/(^|\s)dressing(?=\s|$)/i;
+const PCS=/^(pcs|pc|uds|ud|stk|x)$/i, CUPS=/^cups?$/i, CK=/(^|\s)cook(ing|ed)?(?=\s|$)/i, TRAY=/^trays?$/i, ASM=/^assembl(e|ing|y)\b/i, VAC=/(^|\s)(vacuum|vacum|vaccum|vakuum|vac)(?=\s|$)/i, CLN=/^clean(ing)?\b/i, DR=/(^|\s)dressing(?=\s|$)/i;
 const act=t=>ACT[t.action]?t.action:'cut';
 const elapsed=t=>(t.segments||[]).reduce((a,s)=>a+((s.e||Date.now())-s.s),0);
 const rate=t=>t.status==='done'&&+t.done_qty>0&&t.minutes>0?t.minutes/+t.done_qty:null;
@@ -70,6 +70,7 @@ async function refresh(){try{
     st.seenDay=d;st.seenIds=new Set(mineNow)}
   st.tasks=tasks;st.msgs=msgs;st.hands=hands;st.people=people;
   const meNow=people.find(p=>p.id===st.me.id);if(meNow){st.me=meNow;if(!meNow.active){render();return}}
+  if(!st.hteLoaded){st.hteLoaded=true;DB.getSetting('hte').then(v=>{st.hte=(v&&v.names)||[]}).catch(e=>{console.warn('hte',e);st.hte=[];st.hteErr=true})}
   if(!st.dressLoaded){st.dressLoaded=true;DB.dressingNames().then(d=>{st.dress=d}).catch(()=>{st.dressLoaded=false})}
   if(navigator.onLine)banner('');if(liveRoute())render();helpAlert();if(isAdmin()&&d===today()&&!st.carryLoaded){st.carryLoaded=true;loadCarry()}if(isAdmin())loadMissing();if(st.push===undefined||st.push===null){st.push='';checkPush()}
 }catch(e){banner('Data can’t be reached: '+(e.message||e),'warn')}}
@@ -435,8 +436,9 @@ function renderBoard(){const d=st.day,ar=st.boardArea||'all',ts=ar==='all'?st.ta
       '<div class="scroll" style="padding:0 8px 8px"><table class="stack"><thead><tr><th>Order</th><th>Task</th><th class="n">Qty</th><th>Assigned</th><th>Status</th><th class="n">Started</th><th class="n">Time</th><th class="n">min/unit</th><th></th></tr></thead><tbody>'+g.map(t=>row(t,g)).join('')+'</tbody></table>'+
       (key==='dressing'?'<div class="row" style="margin-top:8px"><a href="#/admin/dressings" class="pill" style="text-decoration:none;padding:8px 14px">Dressing stock ›</a><span class="small mute">Cups filled go into the stock automatically.</span></div>':'')+'</div></details>'}
   if(!ts.length)h+='<div class="empty">No tasks for '+dayLabel(d)+' yet. Paste the prep below.</div>';
-  h+='<h2>Paste the prep</h2><p class="small mute" style="margin-top:0">One task per line: <b>quantity · ingredient · person</b>. Paste from Excel (columns in that order, a unit column is fine), use <b>|</b> between fields, or type it: <i>8 kg Red pepper brunoise Ana</i>. From Excel (columns: quantity · ingredient · person · instructions) just copy and paste – the instructions show on the task (<i>Steam 35min</i> = Cook, <i>Cut</i> = Cut). Add <b>cook</b> for cooking tasks (<i>10 kg Red bell pepper cook Ana</i>). Unit <b>trays</b> = Trays (<i>6 trays Lasagna Ben</i>). Start with <b>Assemble</b> = Assemble (<i>40 Assemble panini Max</i>). The word <b>vacuum</b> (or vacum) = Vacuum (<i>6 kg Chicken vacuum Ana</i>). Start with <b>Clean</b> = Clean (<i>Clean slicer Ben</i>). Instructions with <b>Boil</b> = Boil, <b>Open</b> = Open, <b>Defrost</b> = Defrost. No unit or <b>pcs</b> = pieces. <b>cups</b>, the word <b>dressing</b> or a known dressing name = dressing in cups (minimum to fill). Add <b>!</b> for urgent and <b>@10:30</b> for ready-by. Person is optional: full name, first name, last name or initials.</p>'+
-    '<textarea id="paste" data-keep placeholder="8 kg | Red pepper brunoise | Ana\n5 kg Red onion julienne Ben\n10 kg Red bell pepper cook Chen @10:30 !\n140 Peanut dressing Dara"></textarea><div class="row" style="margin-top:10px"><button class="pri" id="addBtn">Add to '+dayLabel(d)+'</button><span id="addMsg" class="small mute">'+esc(st.addMsg||'')+'</span></div></div>';
+  h+='<h2>Paste the prep</h2><p class="small mute" style="margin-top:0">One task per line: <b>quantity · ingredient · person</b>. Paste from Excel (columns in that order, a unit column is fine), use <b>|</b> between fields, or type it: <i>8 kg Red pepper brunoise Ana</i>. From Excel (columns: quantity · ingredient · person · instructions) just copy and paste – the instructions show on the task (<i>Steam 35min</i> = Cook, <i>Cut</i> = Cut). Add <b>cook</b> for cooking tasks (<i>10 kg Red bell pepper cook Ana</i>). Unit <b>trays</b> = Trays (<i>6 trays Lasagna Ben</i>). Start with <b>Assemble</b> = Assemble (<i>40 Assemble panini Max</i>). The word <b>vacuum</b> (or vacum) = Vacuum (<i>6 kg Chicken vacuum Ana</i>). Start with <b>Clean</b> = Clean (<i>Clean slicer Ben</i>). The type word can also go at the end: <i>Broccoli cook</i>, <i>Chickpeas open</i>, <i>Peas boil</i>, <i>Bami Goreng hte</i>. Instructions with <b>Boil</b> = Boil, <b>Open</b> = Open, <b>Defrost</b> / <b>HTE</b> = Defrost. No unit or <b>pcs</b> = pieces. <b>cups</b>, the word <b>dressing</b> or a known dressing name = dressing in cups (minimum to fill). Add <b>!</b> for urgent and <b>@10:30</b> for ready-by. Person is optional: full name, first name, last name or initials.</p>'+
+    '<textarea id="paste" data-keep placeholder="8 kg | Red pepper brunoise | Ana\n5 kg Red onion julienne Ben\n10 kg Red bell pepper cook Chen @10:30 !\n140 Peanut dressing Dara"></textarea><div class="row" style="margin-top:10px"><button class="pri" id="addBtn">Add to '+dayLabel(d)+'</button><span id="addMsg" class="small mute">'+esc(st.addMsg||'')+'</span></div>'+
+    '<details style="margin-top:14px;border:1px solid var(--line,#ddd);border-radius:12px;padding:6px 12px"><summary style="cursor:pointer;font-weight:800;padding:6px 0">❄️ Heat-to-eat dishes this week → Defrost <span class="badge">'+(st.hte||[]).length+'</span></summary><p class="small mute" style="margin:4px 0 8px">One dish per line. When you paste the prep, these dishes go to <b>Defrost</b> automatically. Change the list every week.'+(st.hteErr?' <b style="color:var(--red)">Run 19_settings.sql in Supabase first.</b>':'')+'</p><textarea id="hteBox" data-keep rows="6" placeholder="Chicken Tikka Masala with Pilau Rice\nBami Goreng">'+esc((st.hte||[]).join('\n'))+'</textarea><div class="row" style="margin-top:8px"><button id="hteSave">Save list</button></div></details></div>';
   main().innerHTML=h;bindBoard();if(ar==='all'&&window.PrepCooking&&$('#cookBoard'))window.PrepCooking.summaryInto($('#cookBoard'),cookDate,true)}
 
 function dressBlock(){const ds=st.tasks.filter(t=>act(t)==='dressing');if(!ds.length)return'';
@@ -483,7 +485,8 @@ function bindBoard(){const m=main();m.querySelectorAll('[data-area]').forEach(b=
     tr.addEventListener('dragover',e=>{if(!drag)return;e.preventDefault();m.querySelectorAll('tr.over').forEach(x=>x.classList.remove('over'));tr.classList.add('over')});
     tr.addEventListener('drop',e=>{e.preventDefault();if(!drag||drag===tr.dataset.row)return;const arr=st.tasks.filter(t=>t.id!==drag);const at=arr.findIndex(t=>t.id===tr.dataset.row);arr.splice(at,0,st.tasks.find(t=>t.id===drag));drag=null;reorder(arr)})});
 
-  $('#addBtn').onclick=addPaste;$('#paste').addEventListener('input',()=>{st.addMsg=''})}
+  $('#addBtn').onclick=addPaste;if($('#hteSave'))$('#hteSave').onclick=async()=>{const names=[...new Set($('#hteBox').value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean))];
+    try{await DB.setSetting('hte',{names,updated_at:new Date().toISOString()});st.hte=names;st.hteErr=false;delete $('#hteBox').dataset.dirty;toast('Saved: '+names.length+' heat-to-eat dishes');render()}catch(e){err(/app_settings/.test(e.message||'')?new Error('Run 19_settings.sql in Supabase first.'):e)}};$('#paste').addEventListener('input',()=>{st.addMsg=''})}
 
 async function reorder(arr){const ch=[];arr.forEach((t,i)=>{if(t.sort!==i+1){ch.push([t.id,i+1]);t.sort=i+1}});st.tasks=arr;render();
   try{for(const [id,s] of ch)await DB.updateTask(id,{sort:s})}catch(e){err(e)}refresh()}
@@ -497,6 +500,14 @@ const keys=p=>{const n=(p.name||'').toLowerCase().trim(),parts=n.split(/\s+/);re
 const findP=s=>{s=s.toLowerCase().trim().replace(/\s+/g,' ');if(!s)return null;const ppl=activePeople(),hit=x=>ppl.find(p=>keys(p).includes(x));
   // "Nidhul Prague" also finds "Nidhul": full name first, then the first name
   return hit(s)||hit(s.split(' ')[0])||null};
+/* type words at the end of a line ("Broccoli cook", "Chickpeas open", "Bami Goreng hte") or at the start ("Open chickpeas") */
+const nrm=s=>String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,' ').trim();
+const TW=[['defrost',/^(defrost(ing|ed)?|thaw(ing|ed)?|auftauen|hte|heat to eat|heat & eat|heat n eat)$/i],['boil',/^boil(ing|ed)?$/i],['open',/^open$/i],['cook',/^(cook(ing|ed)?|steam(ing|ed)?|bake|roast|grill|fry|blanch|heat)$/i],['vacuum',/^(vacuum|vacum|vaccum|vakuum|vac)$/i],['cut',/^(cut|slice|dice|chop|peel)$/i]];
+function typeWord(item){const w=item.split(/\s+/);if(w.length<2)return null;
+  for(const n of [3,1]){const tail=w.slice(-n).join(' ');for(const [a,re] of TW)if(re.test(tail))return {action:a,item:a==='cut'?item:w.slice(0,-n).join(' ')}}
+  const head=w[0];for(const [a,re] of TW)if(re.test(head))return {action:a,item:['open','defrost','boil'].includes(a)?w.slice(1).join(' '):item};return null}
+// this week's heat-to-eat dishes (Admin → Today → paste box) always go to Defrost
+const isHTE=item=>{const a=nrm(item);if(!a)return false;return (st.hte||[]).some(h=>{h=nrm(h);return h&&(a===h||a.includes(h)||(a.length>=6&&h.startsWith(a)))})};
 function parseLine(l){let qty=0,unit='',item='',who='',nt='',action='',urgent=false,ready=null;
   const U2=/^(kg|g|gr|l|lt|ml|pcs|pc|uds|ud|stk|x|cups?|trays?|gn)$/i;
   l=l.replace(/@\s*(\d{1,2})[:.h](\d{2})/,(x,a,b)=>{ready=String(a).padStart(2,'0')+':'+b;return' '}).trim();
@@ -508,7 +519,7 @@ function parseLine(l){let qty=0,unit='',item='',who='',nt='',action='',urgent=fa
     item=p[1]||'';who=p[2]||'';nt=p.slice(3).filter(Boolean).join(' · ');if(unsure)nt=(nt?nt+' · ':'')+'check quantity ??';
     if(/^(ta?r?a?ys?|tarys|treys?)$/i.test(unit))unit='trays';if(/^gr$/i.test(unit))unit='g';
     // instructions decide the type: steam / boil / heat … = Cook, cut / slice … = Cut
-    if(!action&&/\b(defrost|thaw|auftauen)/i.test(nt))action='defrost';if(!action&&/\bboil/i.test(nt))action='boil';if(!action&&/^\s*open\b/i.test(nt))action='open';
+    if(!action&&/\b(defrost|thaw|auftauen|hte)\b|heat\s*(to|&|n)?\s*eat/i.test(nt))action='defrost';if(!action&&/\bboil/i.test(nt))action='boil';if(!action&&/^\s*open\b/i.test(nt))action='open';
     if(!action&&/\b(steam|heat|bake|roast|fry|grill|cook|blanch|sous.?vide)/i.test(nt))action='cook';
     if(!action&&/\b(cut|slice|dice|chop|julienne|peel|shred)/i.test(nt))action='cut';if(CK.test(item)){action='cook';item=item.replace(CK,' ')}}
   else{let s=l;if(CK.test(s)){action='cook';s=s.replace(CK,' ').replace(/\s+/g,' ').trim()}
@@ -519,6 +530,8 @@ function parseLine(l){let qty=0,unit='',item='',who='',nt='',action='',urgent=fa
     for(const p of activePeople())for(const k of keys(p))if(low.endsWith(' '+k)&&(!hit||k.length>hit.k.length))hit={p,k};
     if(hit){who=hit.p.name;item=item.slice(0,-hit.k.length).trim()}}
   item=item.replace(/\s+/g,' ').trim();
+  if(!action){const tw=typeWord(item);if(tw&&tw.item){action=tw.action;item=tw.item}}
+  if((!action||action==='cook')&&isHTE(item))action='defrost';
   if(!action&&TRAY.test(unit))action='tray';if(!action&&ASM.test(item))action='assemble';if(!action&&VAC.test(item))action='vacuum';if(!action&&CLN.test(item))action='clean';
   if(!action){if(CUPS.test(unit)||DR.test(item)||(!unit&&isDress(item)))action='dressing';else if(!qty&&!unit)action='task';else if(!unit||PCS.test(unit))action='pcs';else action='cut'}
   if(action==='dressing')unit='cups';else if(action==='pcs'&&!unit)unit='pcs';
@@ -536,11 +549,40 @@ async function addPaste(){const lines=$('#paste').value.split(/\r?\n/).map(l=>l.
     if(x.who){const p=findP(x.who);if(p)assignee=p.id;else unknown.push(x.who)}
     if(x.action==='dressing'&&!isDress(x.item)){st.dress.push(x.item.toLowerCase());DB.setDressingName(x.item,true).catch(console.warn)}
     rows.push({date:st.day,sort:base+rows.length+1,item:x.item,qty:x.qty,unit:x.unit,action:x.action,area:'prep',assignee,team:null,note:x.nt,urgent:x.urgent,ready_by:x.ready})}
+  // duplicates: already on the day, or twice in this paste → replace / add up / skip
+  const dup=await askDuplicates(rows);if(!dup){const b=$('#addBtn');if(b)b.disabled=false;return}
+  const ins=rows.filter(r=>!r._skip);ins.forEach(r=>{delete r._skip});
+  try{for(const [id,p] of dup.upd)await DB.updateTask(id,p)}catch(e){err(e)}
+  if(!ins.length){$('#paste').value='';delete $('#paste').dataset.dirty;st.addMsg=dup.upd.length+' task'+(dup.upd.length===1?'':'s')+' updated.';await refresh();const b=$('#addBtn');if(b)b.disabled=false;return}
   // same columns for every row (the database fills missing ones with empty)
-  if(!rows.some(r=>r.team))rows.forEach(r=>delete r.team);
+  if(!ins.some(r=>r.team))ins.forEach(r=>delete r.team);rows.length=0;rows.push(...ins);
   try{const nw=await DB.insertTasks(rows);DB.notify({kind:'tasks',mode:'new',task_ids:nw.map(x=>x.id)});$('#paste').value='';delete $('#paste').dataset.dirty;
-    st.addMsg=rows.length+' task'+(rows.length===1?'':'s')+' added.'+(unknown.length?' Not in the team (left open to anyone): '+[...new Set(unknown)].join(', '):'');await refresh()}catch(e){err(e)}
+    st.addMsg=rows.length+' task'+(rows.length===1?'':'s')+' added.'+(dup.upd.length?' '+dup.upd.length+' updated.':'')+(unknown.length?' Not in the team (left open to anyone): '+[...new Set(unknown)].join(', '):'');await refresh()}catch(e){err(e)}
   const b=$('#addBtn');if(b)b.disabled=false}
+
+const sameU=(a,b)=>{const u=x=>String(x||'').toLowerCase().replace(/^gr$/,'g').replace(/^(pc|uds|ud|stk|x)$/,'pcs').replace(/^cup$/,'cups').replace(/^tray$/,'trays');return u(a)===u(b)};
+function askDuplicates(rows){const pairs=[],seen=new Map();
+  for(const r of rows){if(r.area==='cleaning')continue;const k=nrm(r.item);if(!k)continue;
+    const ex=st.tasks.find(t=>t.area!=='cleaning'&&t.status!=='done'&&!t.deleted_at&&nrm(t.item)===k);
+    if(ex)pairs.push({r,old:{item:ex.item,qty:+ex.qty||0,unit:ex.action==='dressing'?'cups':ex.unit,who:pName(ex.worker||ex.assignee),task:ex}});
+    else if(seen.has(k)){const f=seen.get(k);pairs.push({r,old:{item:f.item,qty:+f.qty||0,unit:f.unit,who:f.assignee?pName(f.assignee):'',row:f}})}
+    else seen.set(k,r)}
+  if(!pairs.length)return Promise.resolve({upd:[]});
+  const dlg=$('#dlg'),u=x=>esc(x.unit||'');
+  dlg.innerHTML='<form class="in" method="dialog"><h2>⚠️ Duplicated ingredients</h2><p class="mute small" style="margin-top:0">These are already on '+esc(dayLabel(st.day))+' (or twice in what you pasted). Choose what to do with each one.</p>'+
+    '<div class="row" style="gap:6px;margin-bottom:8px"><span class="small"><b>All:</b></span><button type="button" class="sm" data-all="rep">Replace</button><button type="button" class="sm" data-all="sum">Add up</button><button type="button" class="sm" data-all="skip">Skip</button></div>'+
+    pairs.map((p,i)=>{const can=sameU(p.old.unit,p.r.unit);return '<div style="border-top:1px solid var(--line,#ddd);padding:10px 0"><b style="font-size:17px">'+esc(p.r.item)+'</b>'+
+      '<div class="small" style="margin:4px 0 8px">'+(p.old.task?'Already on the prep':'Earlier in this paste')+': <b>'+fmtNum(p.old.qty)+' '+u(p.old)+'</b>'+(p.old.who?' · '+esc(p.old.who):'')+' &nbsp;→&nbsp; New: <b>'+fmtNum(p.r.qty)+' '+u(p.r)+'</b>'+(p.r.assignee?' · '+esc(pName(p.r.assignee)):'')+'</div>'+
+      '<div class="row" style="gap:6px">'+[['rep','Replace → '+fmtNum(p.r.qty)+' '+u(p.r)],['sum',can?'Add up → '+fmtNum(Math.round((p.old.qty+p.r.qty)*100)/100)+' '+u(p.r):'Add up (different unit)'],['skip','Skip the new one']].map(([v,l])=>'<label class="pill" style="cursor:pointer;padding:8px 12px;font-size:14px;display:inline-flex;align-items:center;gap:6px;flex-direction:row'+(v==='sum'&&!can?';opacity:.45':'')+'"><input type="radio" style="width:20px;height:20px;margin:0;min-height:0;flex:none" name="d'+i+'" value="'+v+'"'+(v==='sum'&&!can?' disabled':'')+'> '+l+'</label>').join('')+'</div></div>'}).join('')+
+    '<p id="dupErr" style="color:var(--red);font-weight:700"></p><div class="row" style="margin-top:8px"><button class="go" value="ok" id="dupOk">Continue</button><button value="cancel" formnovalidate>Cancel paste</button></div></form>';
+  dlg.querySelectorAll('[data-all]').forEach(b=>b.onclick=()=>pairs.forEach((p,i)=>{const r=dlg.querySelector('input[name="d'+i+'"][value="'+b.dataset.all+'"]:not(:disabled)');if(r)r.checked=true}));
+  dlg.querySelector('#dupOk').onclick=e=>{const miss=pairs.findIndex((p,i)=>!dlg.querySelector('input[name="d'+i+'"]:checked'));if(miss>=0){e.preventDefault();dlg.querySelector('#dupErr').textContent='Choose for: '+pairs[miss].r.item}};
+  return new Promise(res=>{dlg.onclose=()=>{if(dlg.returnValue!=='ok')return res(null);const upd=[];
+    pairs.forEach((p,i)=>{const v=dlg.querySelector('input[name="d'+i+'"]:checked').value;if(v==='skip'){p.r._skip=true;return}
+      const q=v==='sum'?Math.round((p.old.qty+p.r.qty)*100)/100:p.r.qty;p.r._skip=true;
+      if(p.old.task){const pt={qty:q};if(v==='rep'){pt.unit=p.r.unit;pt.action=p.r.action}if(p.r.assignee)pt.assignee=p.r.assignee;if(p.r.note)pt.note=p.r.note;if(p.r.urgent)pt.urgent=true;if(p.r.ready_by)pt.ready_by=p.r.ready_by;upd.push([p.old.task.id,pt])}
+      else{const f=p.old.row;f.qty=q;if(v==='rep'){f.unit=p.r.unit;f.action=p.r.action}if(p.r.assignee)f.assignee=p.r.assignee;if(p.r.note)f.note=f.note?f.note+' · '+p.r.note:p.r.note}});
+    res({upd})};dlg.returnValue='';dlg.showModal()})}
 
 /* what changed, in plain words, for the "Prep updated" notification */
 function changeText(a,b){const u=x=>x.action==='dressing'?'cups':(x.unit||''),parts=[];
