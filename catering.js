@@ -53,6 +53,10 @@ async function renderList(admin,silent,day){admin=admin&&isAdmin();const base=ad
   // progress of each catering = its prep tasks (admin sees all of them)
   const tk={};if(admin){for(const d of [...new Set(es.filter(e=>all?e.date>=t:e.date===day).map(e=>e.date))]){try{tk[d]=(await DB.tasks(d)).filter(x=>x.area==='catering')}catch(x){tk[d]=[]}}}
   const tasksOf=e=>(tk[e.date]||[]).filter(x=>String(x.note||'').startsWith('Catering: '+e.company));
+  // who is on this catering – shown big next to the company name
+  const whoChip=e=>{if(!admin)return'';const ts=tasksOf(e);if(!ts.length)return'';
+    const ids=[...new Set(ts.flatMap(x=>x.worker?[x.worker]:(x.team&&x.team.length?x.team:(x.assignee?[x.assignee]:[]))))],names=ids.map(K.pName).filter(Boolean),un=ts.filter(x=>!x.assignee&&!x.worker&&x.status!=='done').length;
+    return (names.length?'<span class="pill" style="background:#1f2937;color:#fff;font-size:16px;font-weight:800;padding:6px 12px">👤 '+esc(names.join(', '))+'</span>':'')+(un?'<span class="pill late" style="font-size:15px;font-weight:800;padding:6px 12px">⚠️ '+(un===ts.length?'Not assigned':un+' not assigned')+'</span>':'')};
   const progress=e=>{const ts=tasksOf(e);if(!admin)return'';if(!ts.length)return '<div class="card" style="margin:8px 0 0;padding:8px 12px"><span class="pill">No prep tasks yet</span> <span class="small mute">Tap 📋 Prep tasks.</span></div>';
     const n=ts.length,dn=ts.filter(x=>x.status==='done').length,run=ts.filter(x=>x.status==='doing'||x.status==='paused'),open=ts.filter(x=>x.status==='todo'&&!x.assignee&&!x.worker).length,help=ts.filter(x=>x.help_status==='open'&&x.status!=='done');
     const dl=e.ready_time?K.U.readyMs(e.date,e.ready_time):null,late=dl&&Date.now()>dl&&dn<n,soon=dl&&!late&&dn<n&&dl-Date.now()<3600e3;
@@ -61,7 +65,7 @@ async function renderList(admin,silent,day){admin=admin&&isAdmin();const base=ad
     return '<div style="margin-top:10px"><div class="row" style="gap:6px">'+st+(soon?'<span class="pill soon">⏰ less than 1 h left</span>':'')+(help.length?'<span class="pill late">🆘 '+help.length+' help</span>':'')+'<span class="small"><b>'+dn+'/'+n+'</b> done'+(run.length?' · '+run.length+' in progress':'')+(open?' · <b style="color:var(--red)">'+open+' not assigned</b>':'')+'</span></div>'+
       '<div class="bar" style="height:10px;margin:6px 0"><span style="width:'+dn/n*100+'%;background:var(--green)"></span><span style="width:'+run.length/n*100+'%;background:var(--amber)"></span></div>'+
       (run.length?'<div class="small">Now: '+run.map(x=>esc(K.pName(x.worker))+' – '+esc(x.item.replace(' ('+e.company+')',''))).join(' · ')+'</div>':'')+
-      (who.length?'<div class="small mute">Team: '+esc(who.join(', '))+'</div>':'')+'</div>'};
+'</div>'};
   // done caterings go to the bottom, the next ones to do on top
   const rank=e=>{const ts=tasksOf(e);if(admin&&ts.length&&ts.every(x=>x.status==='done'))return 2;if(admin&&ts.some(x=>x.status!=='todo'))return 0;return 1};
   const byWhen=(a,b)=>rank(a)-rank(b)||String(a.ready_time||'99').localeCompare(String(b.ready_time||'99'))||a.company.localeCompare(b.company);
@@ -77,7 +81,7 @@ async function renderList(admin,silent,day){admin=admin&&isAdmin();const base=ad
     const dn=admin?dayEs.filter(e=>rank(e)===2).length:0;
     h+='<div class="sec" style="margin-top:22px">'+(d===t?'Today · ':'')+dayLabel(d)+' · '+dayEs.length+' catering'+(dayEs.length>1?'s':'')+(dn?' · '+dn+' done':'')+'</div><div class="rail">'+dayEs.map(e=>{
       const items=(e.items||[]).filter(i=>R(i.recipe_id));
-      return '<article class="tk"'+(rank(e)===2?' style="opacity:.6"':'')+'><div><h3>'+esc(e.company)+'</h3><div class="meta"><span class="pill'+(d===t?' soon':'')+'">⏰ Ready by '+esc(when(e))+'</span>'+(e.offer?'<button class="sm ghost" data-of="'+esc(e.offer)+'" style="min-height:32px">📎 '+esc(e.offer_name||'Offer')+'</button>':'')+'</div>'+
+      return '<article class="tk"'+(rank(e)===2?' style="opacity:.6"':'')+'><div><h3>'+esc(e.company)+'</h3>'+(whoChip(e)?'<div class="row" style="gap:6px;margin:4px 0 6px">'+whoChip(e)+'</div>':'')+'<div class="meta"><span class="pill'+(d===t?' soon':'')+'">⏰ Ready by '+esc(when(e))+'</span>'+(e.offer?'<button class="sm ghost" data-of="'+esc(e.offer)+'" style="min-height:32px">📎 '+esc(e.offer_name||'Offer')+'</button>':'')+'</div>'+
         (e.note?'<div class="mute small" style="margin-top:4px">'+esc(e.note)+'</div>':'')+
         progress(e)+'<ul style="margin:8px 0 0;padding-left:18px">'+items.map(i=>'<li><b>'+esc(R(i.recipe_id).name)+'</b> × '+fmtNum(i.portions)+' <button class="sm ghost" style="min-height:30px;padding:0 6px" data-pr="'+i.recipe_id+'/'+i.portions+'/'+e.id+'">🖨</button></li>').join('')+'</ul></div>'+
         '<div class="qty">'+fmtNum(items.reduce((a,i)=>a+i.portions,0))+'<span class="sub">portions</span></div>'+
