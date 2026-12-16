@@ -516,7 +516,7 @@ function parseLine(l){let qty=0,unit='',item='',who='',nt='',action='',urgent=fa
     if(p.some(x=>/^cook$/i.test(x))){action='cook';p=p.filter(x=>!/^cook$/i.test(x))}
     const m=(p[0]||'').match(/^([\d.,]+)\s*([a-zA-Z]+)?\s*(\?+)?$/);let unsure=false;
     if(m){qty=parseFloat(m[1].replace(',','.'))||0;unsure=!!m[3];if(m[2])unit=m[2];else if(U2.test(p[1]||'')){unit=p[1];p.splice(1,1)}}else p.unshift('');
-    item=p[1]||'';who=p[2]||'';nt=p.slice(3).filter(Boolean).join(' · ');if(unsure)nt=(nt?nt+' · ':'')+'check quantity ??';
+    item=p[1]||'';who=p[2]||'';if(!qty){const t=item.match(/^(.+?)\s*[:=]\s*([\d.,]+)\s*$/);if(t){item=t[1];qty=parseFloat(t[2].replace(',','.'))||0}}nt=p.slice(3).filter(Boolean).join(' · ');if(unsure)nt=(nt?nt+' · ':'')+'check quantity ??';
     if(/^(ta?r?a?ys?|tarys|treys?)$/i.test(unit))unit='trays';if(/^gr$/i.test(unit))unit='g';
     // instructions decide the type: steam / boil / heat … = Cook, cut / slice … = Cut
     if(!action&&/\b(defrost|thaw|auftauen|hte)\b|heat\s*(to|&|n)?\s*eat/i.test(nt))action='defrost';if(!action&&/\bboil/i.test(nt))action='boil';if(!action&&/^\s*open\b/i.test(nt))action='open';
@@ -525,7 +525,8 @@ function parseLine(l){let qty=0,unit='',item='',who='',nt='',action='',urgent=fa
   else{let s=l;if(CK.test(s)){action='cook';s=s.replace(CK,' ').replace(/\s+/g,' ').trim()}
     const m=s.match(/^([\d.,]+)\s*([a-zA-Z]+\b)?\s+(.+)$/);
     if(m&&(!m[2]||U2.test(m[2]))){qty=parseFloat(m[1].replace(',','.'))||0;if(m[2])unit=m[2];item=m[3]}
-    else if(m){qty=parseFloat(m[1].replace(',','.'))||0;item=m[2]+' '+m[3]}else item=s;
+    else if(m){qty=parseFloat(m[1].replace(',','.'))||0;item=m[2]+' '+m[3]}
+    else{const t=s.match(/^(.+?)\s*[:=]\s*([\d.,]+)(?:\s*(.+))?$/);if(t){item=t[1];qty=parseFloat(t[2].replace(',','.'))||0;let r=(t[3]||'').trim();const u=r.match(/^([a-zA-Z]+)\b\s*(.*)$/);if(u&&U2.test(u[1])){unit=u[1];r=u[2]}if(r)item=item+' '+r}else item=s}
     const low=item.toLowerCase();let hit=null;
     for(const p of activePeople())for(const k of keys(p))if(low.endsWith(' '+k)&&(!hit||k.length>hit.k.length))hit={p,k};
     if(hit){who=hit.p.name;item=item.slice(0,-hit.k.length).trim()}}
@@ -648,6 +649,18 @@ async function renderDressings(){const keep={day:$('#dp_day')?.value,buf:$('#dp_
   const prepDay=keep.day||t;const buf=keep.buf!=null?+keep.buf:([4,5].includes(U.dow(prepDay))?0:10);
   const sign=v=>(v>0?'+':v<0?'−':'±')+fmtNum(Math.abs(v));
   let h='<div class="band"><h1>Dressing stock</h1><p class="mute" style="margin-top:0">Cups only, real numbers only: cups made by the team (automatic), consumption you enter, and real counts.</p>';
+  // same dressing under two names: "Black Balsamic: 14" (quantity stuck to the name), "Siracha" / "Sriracha", "Peanut" / "Peanut sauce"
+  const lev=(a,b)=>{if(Math.abs(a.length-b.length)>2)return 9;const d=[...Array(b.length+1).keys()];for(let i=1;i<=a.length;i++){let p=d[0];d[0]=i;for(let j=1;j<=b.length;j++){const q=d[j];d[j]=Math.min(d[j]+1,d[j-1]+1,p+(a[i-1]===b[j-1]?0:1));p=q}}return d[b.length]};
+  const strip=n=>n.replace(/\s*[:=x×#-]?\s*[\d.,]+\s*(cups?)?\s*$/i,'').trim();
+  const sugg=[];const used=n=>moves.filter(m=>m.name===n).length;
+  for(const a of all)for(const b of all){if(a===b||sugg.some(x=>x[0]===a))continue;
+    const sa=strip(a);let hit=sa!==a&&sa===b;
+    if(!hit&&(' '+a+' ').includes(' '+b+' ')&&a.length>b.length)hit=true;
+    if(!hit&&a.length>=6&&b.length>=6&&lev(a,b)<=2&&(used(a)<used(b)||(used(a)===used(b)&&a>b)))hit=true;
+    if(hit)sugg.push([a,b])}
+  if(sugg.length)h+='<div class="card" style="border:2px solid var(--red,#dc2626)"><h3 style="margin-top:0">⚠️ Same dressing, two names? ('+sugg.length+')</h3><p class="small" style="margin:0 0 8px">Tap to join them: stock, counts and history go together under the right name.</p>'+
+    sugg.map(([f,i])=>'<div class="row between" style="border-top:1px solid var(--line,#eee);padding:8px 0;gap:8px"><span><b>'+esc(label[f])+'</b> <span class="mute">→</span> <b>'+esc(label[i])+'</b></span><button class="sm" data-mg="'+esc(f)+'|'+esc(i)+'">Join</button></div>').join('')+
+    (sugg.length>1?'<div class="row" style="margin-top:8px"><button class="pri" id="mgAll">Join all '+sugg.length+'</button></div>':'')+'<p class="small mute" style="margin:8px 0 0">After joining, do a <b>real count</b> of these dressings – the counts were split between the two names.</p></div>';
   // consumption
   const cDay=miss[0]||t;
   h+='<h2 id="cons">Real consumption'+(miss.length?' <span class="pill late">'+miss.length+' day'+(miss.length>1?'s':'')+' missing</span>':' <span class="pill done">up to date</span>')+'</h2>'+
@@ -666,10 +679,8 @@ async function renderDressings(){const keep={day:$('#dp_day')?.value,buf:$('#dp_
     '<label style="display:block;margin-top:12px">What is needed – one dressing per line<textarea id="dp_txt" data-keep placeholder="150 Caesar dressing\n120 Peanut dressing">'+esc(keep.txt||'')+'</textarea></label>'+
     '<div class="row" style="margin-top:10px"><button class="pri" id="dp_calc">Calculate</button></div><div id="dp_out"></div>';
   // same dressing, two names → merge
-  const sugg=[];for(const a of all)for(const b of all){if(a===b)continue;if((' '+b+' ').includes(' '+a+' ')&&!sugg.some(x=>x[0]===b&&x[1]===a))sugg.push([b,a])}
   const dopt='<option value="">Choose…</option>'+all.map(n=>'<option value="'+esc(n)+'">'+esc(label[n])+'</option>').join('');
   h+='<h2>Same dressing, two names?</h2><p class="mute small" style="margin-top:0">“Peanut” and “Peanut dressing” are already the same. If two names are still the same dressing, merge them: stock, counts and history join, and new tasks with the old name go to the right stock.</p>'+
-    (sugg.length?'<div class="row" style="gap:6px;margin-bottom:8px">'+sugg.map(([f,i])=>'<button class="sm" data-mg="'+esc(f)+'|'+esc(i)+'">'+esc(label[f])+' → '+esc(label[i])+' ?</button>').join('')+'</div>':'')+
     '<div class="row"><select id="mg_f">'+dopt+'</select><span>into</span><select id="mg_i">'+dopt+'</select><button id="mg_go">Merge</button></div>';
   // history
   const hist=[...moves].filter(m=>m.kind!=='produced').reverse().slice(0,30);
@@ -699,6 +710,8 @@ async function renderDressings(){const keep={day:$('#dp_day')?.value,buf:$('#dp_
   const merge=async(f,i,b)=>{if(!f||!i||f===i){toast('Choose two different dressings.');return}if(!b.dataset.sure){b.dataset.sure=1;const o=b.textContent;b.textContent='Sure? '+label[f]+' becomes '+label[i];setTimeout(()=>{b.textContent=o;delete b.dataset.sure},4000);return}
     try{await DB.mergeDressing(f,i);toast(label[f]+' merged into '+label[i]+'.');renderDressings()}catch(e){err(/merge_dressing/.test(e.message||'')?new Error('Run 10_dressing_names.sql in Supabase first.'):e)}};
   main().querySelectorAll('[data-mg]').forEach(b=>b.onclick=()=>{const [f,i]=b.dataset.mg.split('|');merge(f,i,b)});
+  if($('#mgAll'))$('#mgAll').onclick=async()=>{const b=$('#mgAll');if(!b.dataset.sure){b.dataset.sure=1;b.textContent='Sure? Join all '+sugg.length;return}b.disabled=true;
+    try{for(const [f,i] of sugg)await DB.mergeDressing(f,i);toast(sugg.length+' dressings joined. Now do a real count of them.');renderDressings()}catch(e){err(e);renderDressings()}};
   $('#mg_go').onclick=e=>merge($('#mg_f').value,$('#mg_i').value,e.target);
   main().querySelectorAll('[data-dmv]').forEach(b=>b.onclick=async()=>{if(!b.dataset.sure){b.dataset.sure=1;b.textContent='Sure?';setTimeout(()=>{b.textContent='✕';delete b.dataset.sure},3000);return}try{await DB.deleteMove(b.dataset.dmv);st.missAt=0;renderDressings()}catch(e){err(e)}})}
 async function savePlan(){if(!dPlan)return;const {rows,pd}=dPlan;
