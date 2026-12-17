@@ -39,6 +39,7 @@ window.PrepDB={
   async setDressingName(name,on){name=name.trim().toLowerCase().replace(/\s+/g,' ');name=name.replace(/\bdressings?\b/g,' ').replace(/\s+/g,' ').trim()||name;if(on)chk(await sb.from('dressing_names').upsert({name}));else chk(await sb.from('dressing_names').delete().eq('name',name))},
   async dressingMoves(){const out=[];for(let i=0;;i+=1000){const d=chk(await sb.from('dressing_moves').select('*').order('date').order('created_at').range(i,i+999));out.push(...d);if(d.length<1000)break}return out.map(m=>(m.qty=+m.qty,m))},
   async addMoves(rows){if(rows.length)chk(await sb.from('dressing_moves').insert(rows))},
+  async moveUsedDate(from,to){const ex=chk(await sb.from('dressing_moves').select('id').eq('kind','used').eq('date',to));if(ex.length)return false;chk(await sb.from('dressing_moves').update({date:to}).eq('kind','used').eq('date',from));return true},
   async deleteMove(id){chk(await sb.from('dressing_moves').delete().eq('id',id))},
   async setConsumption(date,rows){chk(await sb.from('dressing_moves').delete().eq('kind','used').eq('date',date));if(rows.length)chk(await sb.from('dressing_moves').insert(rows))},
   async dressingLabels(){return chk(await sb.rpc('dressing_labels'))},

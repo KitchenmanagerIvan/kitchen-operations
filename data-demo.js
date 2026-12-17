@@ -68,6 +68,7 @@ window.PrepDB={
   async setLeftover(id,left){const t=S.tasks.find(x=>x.id===id);if(!t)throw new Error('Task not found');if(t.left_status!=='ask')throw new Error('Leftovers for this task are already entered');
     const need=t.need_qty!=null?+t.need_qty:+t.qty,q=Math.max(0,Math.round((need-left)*1000)/1000);Object.assign(t,{need_qty:need,left_qty:left,left_status:'done',left_by:me&&me.id,left_at:new Date().toISOString(),qty:q});
     if(q===0)Object.assign(t,{status:'done',done_qty:0,finished_at:new Date().toISOString(),worker:me&&me.id,op_note:((t.op_note||'')+' Leftovers cover it – nothing to make.').trim()});save();return q},
+  async moveUsedDate(from,to){if(S.moves.some(m=>m.kind==='used'&&m.date===to))return false;S.moves.forEach(m=>{if(m.kind==='used'&&m.date===from)m.date=to});save();return true},
   async updateTask(id,patch){const t=S.tasks.find(x=>x.id===id);if(!t)throw new Error('Task not found');
     const wasDone=t.status==='done';Object.assign(t,patch);
     if(t.action==='dressing'&&t.status==='done'&&(!wasDone||'done_qty' in patch)){t.synced=false;t.sync_error=null}

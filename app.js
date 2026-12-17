@@ -699,10 +699,18 @@ async function renderDressings(){const keep={day:$('#dp_day')?.value,buf:$('#dp_
     sugg.map(([f,i])=>'<div class="row between" style="border-top:1px solid var(--line,#eee);padding:8px 0;gap:8px"><span><b>'+esc(label[f])+'</b> <span class="mute">→</span> <b>'+esc(label[i])+'</b></span><button class="sm" data-mg="'+esc(f)+'|'+esc(i)+'">Join</button></div>').join('')+
     (sugg.length>1?'<div class="row" style="margin-top:8px"><button class="pri" id="mgAll">Join all '+sugg.length+'</button></div>':'')+'<p class="small mute" style="margin:8px 0 0">After joining, do a <b>real count</b> of these dressings – the counts were split between the two names.</p></div>';
   // consumption
-  const cDay=miss[0]||t;
+  // consumption is entered the day before, for the production day (the forecast is final then)
+  const nextDel=d=>{let x=addDays(d,1);for(let i=0;i<7&&!DELIV().includes(U.dow(x));i++)x=addDays(x,1);return x};
+  const usedOn=d=>moves.some(m=>m.kind==='used'&&m.date===d);
+  let cDay=miss[0]||nextDel(t);for(let i=0;i<5&&!miss.length&&usedOn(cDay);i++)cDay=nextDel(cDay);
+  // entries saved with the day they were typed instead of the production day → move them one production day later
+  const early=[...new Set(moves.filter(m=>m.kind==='used'&&m.date>=addDays(t,-21)&&m.date<t).map(m=>m.date))].sort();
+  const showFix=miss.includes(t)&&usedOn(addDays(t,-1))||miss.length&&early.length&&miss.every(d=>usedOn(addDays(d,-1))||d===t);
   h+='<h2 id="cons">Real consumption'+(miss.length?' <span class="pill late">'+miss.length+' day'+(miss.length>1?'s':'')+' missing</span>':' <span class="pill done">up to date</span>')+'</h2>'+
     (miss.length?'<p style="margin-top:0">Missing: <b>'+miss.map(dayLabel).join(', ')+'</b></p>':'')+
-    '<div class="form"><label>Day<input type="date" id="cs_day" value="'+cDay+'"></label></div><label style="display:block;margin-top:10px">Cups really used – one dressing per line<textarea id="cs_txt" data-keep placeholder="118 Caesar dressing\n97 Peanut dressing">'+esc(keep.ctxt||'')+'</textarea></label>'+
+    (showFix&&early.length?'<div class="card" style="border:2px solid #f59e0b;margin:8px 0"><b>Did you enter the consumption the day before, for the next production day?</b><div class="small" style="margin:4px 0 8px">Then it was saved with the wrong day. Move it to the production day: '+early.map(d=>dayLabel(d).split(' ')[0]+' '+dayLabel(d).split(' ')[1]+' → '+dayLabel(nextDel(d)).split(' ').slice(0,2).join(' ')).join(' · ')+'</div><button class="pri" id="cs_shift">Move to the production day</button></div>':'')+
+    '<p class="small mute" style="margin:0 0 6px">Enter it the day before, as soon as the production forecast is final – choose the <b>production day</b>. The day is set to the next one for you.</p>'+
+    '<div class="form"><label>Production day<input type="date" id="cs_day" value="'+cDay+'"></label></div><label style="display:block;margin-top:10px">Cups used – one dressing per line<textarea id="cs_txt" data-keep placeholder="118 Caesar dressing\n97 Peanut dressing">'+esc(keep.ctxt||'')+'</textarea></label>'+
     '<div class="row" style="margin-top:10px"><button class="pri" id="cs_save">Save consumption</button><button id="cs_none">No dressings used this day</button></div><div id="cs_out" class="small mute"></div>';
   // stock
   // consumption already entered for coming days (e.g. tomorrow's requirements)
@@ -727,6 +735,8 @@ async function renderDressings(){const keep={day:$('#dp_day')?.value,buf:$('#dp_
     return '<tr><td data-l="Day">'+dayLabel(m.date)+'</td><td data-l="Dressing">'+(m.name==='__none__'?'<span class="mute">all</span>':esc(m.label||m.name))+'</td><td data-l="What">'+(m.kind==='count'?'Real count · '+esc(pName(m.created_by)||''):m.name==='__none__'?'No consumption':'Used')+'</td><td data-l="Cups" class="n">'+fmtNum(m.qty)+'</td><td data-l="Difference" class="n">'+(df!=null?'<span class="pill '+(df<0?'late':df>0?'done':'')+'">'+sign(df)+'</span> <span class="small mute">exp. '+fmtNum(m.expected)+'</span>':'')+'</td><td data-l=""><button data-dmv="'+m.id+'" aria-label="Delete">✕</button></td></tr>'}).join('')+'</tbody></table></div>':'<p class="mute">Nothing yet.</p>')+'</div>';
   main().innerHTML=h;
   // consumption actions
+  if($('#cs_shift'))$('#cs_shift').onclick=async e=>{const b=e.target;if(!b.dataset.sure){b.dataset.sure=1;b.textContent='Sure? Move '+early.length+' day'+(early.length>1?'s':'');return}b.disabled=true;
+    try{const skip=[];for(const d of [...early].reverse())if(!await DB.moveUsedDate(d,nextDel(d)))skip.push(d);toast(skip.length?'Moved. Not moved (that day already had consumption): '+skip.map(dayLabel).join(', '):'Consumption moved to the production days.');st.missAt=0;renderDressings()}catch(x){err(x);renderDressings()}};
   const saveCons=async rows=>{const d=$('#cs_day').value;if(!d)return;try{await DB.setConsumption(d,rows);$('#cs_txt').value='';delete $('#cs_txt').dataset.dirty;toast('Consumption saved for '+dayLabel(d)+'.');st.missAt=0;renderDressings()}catch(e){err(e)}};
   $('#cs_save').onclick=()=>{const rows=parseNeeds($('#cs_txt').value);if(!rows.length){$('#cs_out').textContent='Write at least one line, e.g. 118 Caesar dressing';return}
     const unknown=rows.filter(r=>!label[r.name]).map(r=>r.label);if(unknown.length&&!$('#cs_save').dataset.sure){$('#cs_save').dataset.sure=1;$('#cs_out').innerHTML='<b style="color:var(--red)">Not known: '+esc(unknown.join(', '))+'</b> – check the spelling, or tap Save again to keep it.';return}
