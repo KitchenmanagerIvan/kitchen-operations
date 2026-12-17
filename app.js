@@ -572,7 +572,22 @@ function parseLine(l){let qty=0,unit='',item='',who='',nt='',action='',urgent=fa
   if(!action){if(CUPS.test(unit)||DR.test(item)||(!unit&&isDress(item)))action='dressing';else if(!qty&&!unit)action='task';else if(!unit||PCS.test(unit))action='pcs';else action='cut'}
   if(action==='dressing')unit='cups';else if(action==='pcs'&&!unit)unit='pcs';
   return {qty,unit,item,who,nt,action,urgent,ready}}
-async function addPaste(){const lines=$('#paste').value.split(/\r?\n/).map(l=>l.trim()).filter(Boolean);if(!lines.length)return;
+/* Iván's Excel prep sheet: two blocks side by side, 4 columns each (section · quantity · ingredient · person).
+   Section labels (VEGETABLES, DRESSINGS, BASE, Cold, Defrost, Cleaning) set the type; rows without a quantity are skipped;
+   a long text without quantity is a note for the rows of that section (e.g. the Defrost instruction). */
+const SEC_ACT=s=>/dressing/i.test(s)?'dressing':/defrost|hte|heat/i.test(s)?'defrost':/^base/i.test(s)?'cook':'';
+function blockPaste(raw){const L=raw.split(/\r?\n/);if(L.filter(l=>l.split('\t').length>=6).length<3)return null;
+  const out=[],sec=['',''],note=['',''];
+  for(const l of L){const c=l.split('\t');while(c.length<8)c.push('');
+    for(const h of [0,1]){const [s0,q0,i0,w0]=c.slice(h*4,h*4+4).map(x=>String(x||'').replace(/\u00a0/g,' ').trim());
+      if(s0&&!/^clean/i.test(s0)){sec[h]=s0;note[h]=''}
+      if(/^(area|zone|bereich)\s*\w|^week\s*clean|^weekly\s*clean|^deep\s*clean/i.test(q0)){out.push({line:[q0,i0,w0].join('\t'),clean:true});continue}
+      const qn=parseFloat(String(q0).replace(',','.'));
+      if(!i0){if(q0&&!(qn>0)&&(q0.length>30||/[.!]/.test(q0)))note[h]=q0;continue}
+      if(!(qn>0)){if(!q0&&(i0.length>30||/[.!]/.test(i0)))note[h]=i0;continue}   // no quantity → not shown
+      out.push({line:[q0,i0,w0,note[h]].join('\t'),act:SEC_ACT(sec[h])})}}
+  return out}
+async function addPaste(){const raw=$('#paste').value,blk=blockPaste(raw);const lines=blk?blk.map(b=>b.line):raw.split(/\r?\n/).map(l=>l.trim()).filter(Boolean);if(!lines.length)return;
   $('#addBtn').disabled=true;const base=Math.max(0,...st.tasks.map(t=>t.sort||0));const rows=[],unknown=[];
   // cleaning plan lines: "Area A <tab> Fawad <tab> Daily and weekly" / "Week cleaning <tab> All <tab> Oven"
   const isClean=l=>{const c=l.split('\t').map(x=>x.trim());return c.length>=2&&!/^[\d.,]+\s*[a-z]*$/i.test(c[0])&&(/^(area|zone|bereich)\s*\w/i.test(c[0])||/clean|limpieza|reinigung/i.test(c[0]))};
@@ -582,6 +597,8 @@ async function addPaste(){const lines=$('#paste').value.split(/\r?\n/).map(l=>l.
       const all=/^(all|everyone|todos|alle)$/i.test(who),p=all?null:pick(who);if(who&&!all&&!p)unknown.push(who);
       rows.push({date:st.day,sort:base+rows.length+1,item:c[0]+(what?' – '+what:''),qty:0,unit:'',action:'clean',area:'cleaning',assignee:all?(cleaners[0]||null):(p?p.id:null),team:all&&cleaners.length>1?cleaners:null,note:'',urgent:false,ready_by:null});continue}
     const x=parseLine(l);if(!x.item)continue;let assignee=null;
+    const sa=blk&&(blk.find(b=>b.line===l)||{}).act;
+    if(sa==='dressing'){x.action='dressing';x.unit='cups'}else if(sa==='defrost')x.action='defrost';else if(sa==='cook'&&['cut','tray','pcs','task'].includes(x.action))x.action='cook';
     if(x.who&&!/^(all|everyone|anyone|todos|alle)$/i.test(x.who.trim())){const p=findP(x.who);if(p)assignee=p.id;else unknown.push(x.who)}
     if(x.action==='dressing'&&!isDress(x.item)){st.dress.push(x.item.toLowerCase());DB.setDressingName(x.item,true).catch(console.warn)}
     rows.push({date:st.day,sort:base+rows.length+1,item:x.item,qty:x.qty,unit:x.unit,action:x.action,area:'prep',assignee,team:null,note:x.nt,urgent:x.urgent,ready_by:x.ready})}
