@@ -581,7 +581,7 @@ async function addPaste(){const lines=$('#paste').value.split(/\r?\n/).map(l=>l.
       const all=/^(all|everyone|todos|alle)$/i.test(who),p=all?null:pick(who);if(who&&!all&&!p)unknown.push(who);
       rows.push({date:st.day,sort:base+rows.length+1,item:c[0]+(what?' – '+what:''),qty:0,unit:'',action:'clean',area:'cleaning',assignee:all?(cleaners[0]||null):(p?p.id:null),team:all&&cleaners.length>1?cleaners:null,note:'',urgent:false,ready_by:null});continue}
     const x=parseLine(l);if(!x.item)continue;let assignee=null;
-    if(x.who){const p=findP(x.who);if(p)assignee=p.id;else unknown.push(x.who)}
+    if(x.who&&!/^(all|everyone|anyone|todos|alle)$/i.test(x.who.trim())){const p=findP(x.who);if(p)assignee=p.id;else unknown.push(x.who)}
     if(x.action==='dressing'&&!isDress(x.item)){st.dress.push(x.item.toLowerCase());DB.setDressingName(x.item,true).catch(console.warn)}
     rows.push({date:st.day,sort:base+rows.length+1,item:x.item,qty:x.qty,unit:x.unit,action:x.action,area:'prep',assignee,team:null,note:x.nt,urgent:x.urgent,ready_by:x.ready})}
   // duplicates: already on the day, or twice in this paste → replace / add up / skip
@@ -599,8 +599,8 @@ async function addPaste(){const lines=$('#paste').value.split(/\r?\n/).map(l=>l.
 
 const sameU=(a,b)=>{const u=x=>String(x||'').toLowerCase().replace(/^gr$/,'g').replace(/^(pc|uds|ud|stk|x)$/,'pcs').replace(/^cup$/,'cups').replace(/^tray$/,'trays');return u(a)===u(b)};
 function askDuplicates(rows){const pairs=[],seen=new Map();
-  for(const r of rows){if(r.area==='cleaning')continue;const k=nrm(r.item);if(!k)continue;
-    const ex=st.tasks.find(t=>t.area!=='cleaning'&&t.status!=='done'&&!t.deleted_at&&nrm(t.item)===k);
+  for(const r of rows){if(r.area==='cleaning')continue;const k=nrm(r.item)+'|'+(r.action||'');if(!nrm(r.item))continue;
+    const ex=st.tasks.find(t=>t.area!=='cleaning'&&t.status!=='done'&&!t.deleted_at&&nrm(t.item)+'|'+(t.action||'')===k);
     if(ex)pairs.push({r,old:{item:ex.item,qty:+ex.qty||0,unit:ex.action==='dressing'?'cups':ex.unit,who:pName(ex.worker||ex.assignee),task:ex}});
     else if(seen.has(k)){const f=seen.get(k);pairs.push({r,old:{item:f.item,qty:+f.qty||0,unit:f.unit,who:f.assignee?pName(f.assignee):'',row:f}})}
     else seen.set(k,r)}
