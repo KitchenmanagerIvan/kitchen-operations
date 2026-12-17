@@ -65,6 +65,9 @@ window.PrepDB={
   async tasksRange(from,to){return clone(S.tasks.filter(t=>t.date>=from&&t.date<=to&&!t.deleted_at))},
   subscribe(date,cb){subs.add(cb);return()=>subs.delete(cb)},
   async insertTasks(arr){const out=arr.map(a=>Object.assign({id:uid(),help_status:null,help_note:'',help_at:null,helper:null,worker:null,partner:null,partner_status:null,status:'todo',segments:[],started_at:null,finished_at:null,minutes:null,done_qty:null,note:'',op_note:'',photos:[],urgent:false,ready_by:null,recurring_id:null,deleted_at:null,synced:null,sync_error:null,notion_date:null,created_at:new Date().toISOString()},a));S.tasks.push(...out);emit();return clone(out)},
+  async setLeftover(id,left){const t=S.tasks.find(x=>x.id===id);if(!t)throw new Error('Task not found');if(t.left_status!=='ask')throw new Error('Leftovers for this task are already entered');
+    const need=t.need_qty!=null?+t.need_qty:+t.qty,q=Math.max(0,Math.round((need-left)*1000)/1000);Object.assign(t,{need_qty:need,left_qty:left,left_status:'done',left_by:me&&me.id,left_at:new Date().toISOString(),qty:q});
+    if(q===0)Object.assign(t,{status:'done',done_qty:0,finished_at:new Date().toISOString(),worker:me&&me.id,op_note:((t.op_note||'')+' Leftovers cover it – nothing to make.').trim()});save();return q},
   async updateTask(id,patch){const t=S.tasks.find(x=>x.id===id);if(!t)throw new Error('Task not found');
     const wasDone=t.status==='done';Object.assign(t,patch);
     if(t.action==='dressing'&&t.status==='done'&&(!wasDone||'done_qty' in patch)){t.synced=false;t.sync_error=null}

@@ -32,6 +32,7 @@ window.PrepDB={
   async deleteMessage(id){chk(await sb.from('messages').delete().eq('id',id))},
   async handovers(limit){return chk(await sb.from('handovers').select('*').order('created_at',{ascending:false}).limit(limit||5))},
   async addHandover(body,date){chk(await sb.from('handovers').insert({body,date,author:me&&me.id}))},
+  async setLeftover(id,left){const r=await sb.rpc('set_leftover',{p_task:id,p_left:left});if(r.error&&/set_leftover/.test(r.error.message||''))throw new Error('Run 20_leftovers.sql in Supabase first.');return +chk(r)},
   async getSetting(key){const r=chk(await sb.from('app_settings').select('value').eq('key',key).maybeSingle());return r?r.value:null},
   async setSetting(key,value){chk(await sb.from('app_settings').upsert({key,value,updated_at:new Date().toISOString()}));return value},
   async dressingNames(){return chk(await sb.from('dressing_names').select('name')).map(r=>r.name)},
