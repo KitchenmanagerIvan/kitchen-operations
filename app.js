@@ -699,15 +699,14 @@ async function loadMissing(force){if(!isAdmin())return;if(!force&&st.missAt&&Dat
   try{const ms=await DB.dressingMoves();const m=consMissing(ms);const ch=JSON.stringify(m)!==JSON.stringify(st.missing||[]);st.missing=m;if(ch&&liveRoute())render()}catch(e){console.warn('dressing moves',e)}}
 function missingCard(){const m=st.missing||[];if(!m.length||route().a==='dressings')return'';
   return '<div class="card alert"><h3>🥗 Dressing consumption missing</h3>Enter how many cups were really used on <b>'+m.map(dayLabel).join(', ')+'</b> – until then the stock is not confirmed.<div style="margin-top:10px"><a class="pill late" href="#/admin/dressings" style="text-decoration:none;padding:8px 14px;font-size:15px">Enter consumption ›</a></div></div>'}
-async function renderDressings(){const keep={day:$('#dp_day')?.value,buf:$('#dp_buf')?.value,txt:$('#dp_txt')?.value,ctxt:$('#cs_txt')?.value};main().innerHTML='<div class="band"><p class="mute">Loading stock…</p></div>';
+async function renderDressings(){const keep={ctxt:$('#cs_txt')?.value};main().innerHTML='<div class="band"><p class="mute">Loading stock…</p></div>';
   let moves=[],labels=[];try{[moves,labels]=await Promise.all([DB.dressingMoves(),DB.dressingLabels()]);st.dAlias=await DB.dressingAliases().catch(()=>({}));for(const m of moves)if(!m.name.startsWith('__'))m.name=dKey(m.name);for(const l of labels)l.name=dKey(l.name)}catch(e){main().innerHTML='<div class="band"><div class="empty">Could not load: '+esc(e.message)+'. Did you run 05_dressing_stock.sql and 06_dressing_count.sql in Supabase?</div></div>';return}
   const t=today(),label={};for(const l of labels)label[l.name]=l.label;for(const m of moves)if(!m.name.startsWith('__')&&!label[m.name])label[m.name]=m.label||m.name;
   const all=Object.keys(label).sort((a,b)=>label[a].localeCompare(label[b]));const miss=consMissing(moves);st.missing=miss;st.missAt=Date.now();
   const sum=(n,k,f)=>moves.filter(m=>m.name===n&&m.kind===k&&f(m.date)).reduce((a,m)=>a+(+m.qty),0);
   const lastCount=n=>[...moves].reverse().find(m=>m.name===n&&m.kind==='count');
-  const prepDay=keep.day||t;const buf=keep.buf!=null?+keep.buf:([4,5].includes(U.dow(prepDay))?0:10);
   const sign=v=>(v>0?'+':v<0?'−':'±')+fmtNum(Math.abs(v));
-  let h='<div class="band"><h1>Dressing stock</h1><p class="mute" style="margin-top:0">Cups only, real numbers only: cups made by the team (automatic), consumption you enter, and real counts.</p>';
+  let h='<div class="band"><h1>Dressing stock</h1><p class="mute" style="margin-top:0">1 · enter the needs · 2 · see what to make and add the tasks · 3 · check and count the stock.</p>';
   // same dressing under two names: "Black Balsamic: 14" (quantity stuck to the name), "Siracha" / "Sriracha", "Peanut" / "Peanut sauce"
   const lev=(a,b)=>{if(Math.abs(a.length-b.length)>2)return 9;const d=[...Array(b.length+1).keys()];for(let i=1;i<=a.length;i++){let p=d[0];d[0]=i;for(let j=1;j<=b.length;j++){const q=d[j];d[j]=Math.min(d[j]+1,d[j-1]+1,p+(a[i-1]===b[j-1]?0:1));p=q}}return d[b.length]};
   const strip=n=>n.replace(/\s*[:=x×#-]?\s*[\d.,]+\s*(cups?)?\s*$/i,'').trim();
@@ -728,25 +727,35 @@ async function renderDressings(){const keep={day:$('#dp_day')?.value,buf:$('#dp_
   // entries saved with the day they were typed instead of the production day → move them one production day later
   const early=[...new Set(moves.filter(m=>m.kind==='used'&&m.date>=addDays(t,-21)&&m.date<t).map(m=>m.date))].sort();
   const showFix=miss.includes(t)&&usedOn(addDays(t,-1))||miss.length&&early.length&&miss.every(d=>usedOn(addDays(d,-1))||d===t);
-  h+='<h2 id="cons">Real consumption'+(miss.length?' <span class="pill late">'+miss.length+' day'+(miss.length>1?'s':'')+' missing</span>':' <span class="pill done">up to date</span>')+'</h2>'+
+  h+='<h2 id="cons">1 · Needs for the production day'+(miss.length?' <span class="pill late">'+miss.length+' day'+(miss.length>1?'s':'')+' missing</span>':' <span class="pill done">up to date</span>')+'</h2>'+
     (miss.length?'<p style="margin-top:0">Missing: <b>'+miss.map(dayLabel).join(', ')+'</b></p>':'')+
     (showFix&&early.length?'<div class="card" style="border:2px solid #f59e0b;margin:8px 0"><b>Did you enter the consumption the day before, for the next production day?</b><div class="small" style="margin:4px 0 8px">Then it was saved with the wrong day. Move it to the production day: '+early.map(d=>dayLabel(d).split(' ')[0]+' '+dayLabel(d).split(' ')[1]+' → '+dayLabel(nextDel(d)).split(' ').slice(0,2).join(' ')).join(' · ')+'</div><button class="pri" id="cs_shift">Move to the production day</button></div>':'')+
-    '<p class="small mute" style="margin:0 0 6px">Enter it the day before, as soon as the production forecast is final – choose the <b>production day</b>. The day is set to the next one for you.</p>'+
-    '<div class="form"><label>Production day<input type="date" id="cs_day" value="'+cDay+'"></label></div><label style="display:block;margin-top:10px">Cups used – one dressing per line<textarea id="cs_txt" data-keep placeholder="118 Caesar dressing\n97 Peanut dressing">'+esc(keep.ctxt||'')+'</textarea></label>'+
-    '<div class="row" style="margin-top:10px"><button class="pri" id="cs_save">Save consumption</button><button id="cs_none">No dressings used this day</button></div><div id="cs_out" class="small mute"></div>';
-  // stock
-  // consumption already entered for coming days (e.g. tomorrow's requirements)
-  const fut=[...new Set(moves.filter(m=>m.kind==='used'&&m.date>t&&!m.name.startsWith('__')).map(m=>m.date))].sort();const futTo=fut[fut.length-1];
-  h+='<h2>Stock now'+(miss.length?' <span class="pill paused">not confirmed</span>':'')+'</h2>'+(fut.length?'<p class="small" style="margin-top:0">Needs already entered for <b>'+fut.map(dayLabel).join(', ')+'</b>: the column <b>After '+esc(fut.map(dayLabel).join(' + '))+'</b> shows what is left once they are taken out. Red = not enough, produce it.</p>':'')+(all.length?'<div class="scroll"><table class="stack"><thead><tr><th>Dressing</th><th class="n">In stock</th>'+(fut.length?'<th class="n">After '+esc(fut.map(d=>dayLabel(d).split(' ')[0]).join(' + '))+'</th>':'')+'<th class="n">Made today</th><th class="n">Used today</th><th>Last real count</th><th>Count now</th></tr></thead><tbody>'+
-    all.map(n=>{const now=stockCalc(moves,n,t),aft=fut.length?stockCalc(moves,n,futTo):null,mt=sum(n,'produced',d=>d===t),ut=sum(n,'used',d=>d===t),lc=lastCount(n);const diff=lc&&lc.expected!=null?(+lc.qty)-(+lc.expected):null;
-      return '<tr><td data-l="Dressing"><b>'+esc(label[n])+'</b></td><td data-l="In stock" class="n"><b style="font-size:18px'+(now<0?';color:var(--red)':'')+'">'+fmtNum(now)+'</b></td>'+(fut.length?'<td data-l="After entered needs" class="n"><b style="font-size:18px'+(aft<0?';color:var(--red)':'')+'">'+fmtNum(aft)+'</b></td>':'')+'<td data-l="Made today" class="n">'+(mt?'+'+fmtNum(mt):'')+'</td><td data-l="Used today" class="n">'+(ut?'−'+fmtNum(ut):'')+'</td>'+
+    '<p class="small mute" style="margin:0 0 6px">The cups of each dressing the production day will use. Enter them the day before, as soon as the production forecast is final. Step 2 calculates what to make.</p>'+
+    '<div class="form"><label>Production day<input type="date" id="cs_day" value="'+cDay+'"></label></div><label style="display:block;margin-top:10px">Cups needed – one dressing per line<textarea id="cs_txt" data-keep placeholder="118 Caesar dressing\n97 Peanut dressing">'+esc(keep.ctxt||'')+'</textarea></label>'+
+    '<div class="row" style="margin-top:10px"><button class="pri" id="cs_save">Save needs</button><button id="cs_none">No dressings used this day</button></div><div id="cs_out" class="small mute"></div>';
+  // 2 · what to make: needs saved in step 1 for the production day − stock before that day (+ extra)
+  const futD=[...new Set(moves.filter(m=>m.kind==='used'&&m.date>t&&!m.name.startsWith('__')).map(m=>m.date))].sort();
+  const D=(st.dpD&&st.dpD>t?st.dpD:null)||futD[0]||nextDel(t),before=addDays(D,-1);
+  const P=st.dpP&&st.dpP<=D?st.dpP:(t<D?t:D);
+  const bufP=st.dpBuf!=null?st.dpBuf:([4,5].includes(U.dow(P))?0:10);
+  const need={};moves.filter(m=>m.kind==='used'&&m.date===D&&!m.name.startsWith('__')).forEach(m=>{need[m.name]=(need[m.name]||0)+(+m.qty)});
+  const prow=Object.keys(need).sort((a,b)=>(label[a]||a).localeCompare(label[b]||b)).map(n=>{const stock=stockCalc(moves,n,before),want=Math.ceil(need[n]*(1+bufP/100)),make=Math.max(0,want-stock);return {name:n,label:label[n]||n,need:need[n],want,stock,make,lc:lastCountOf(moves,n,before)}});
+  dPlan=prow.length?{rows:prow,pd:P}:null;const nMake=prow.filter(r=>r.make>0).length;
+  h+='<h2>2 · Dressings to make</h2><div class="card" style="border:2px solid var(--line)">'+
+    '<div class="form" style="margin-bottom:6px"><label>For production on<input type="date" id="dp_D" value="'+D+'"></label><label>Make them on (prep day)<input type="date" id="dp_P" value="'+P+'"></label><label>Extra<select id="dp_buf"><option value="10"'+(bufP===10?' selected':'')+'>+10 %</option><option value="0"'+(bufP===0?' selected':'')+'>0 % (exact)</option></select></label></div>'+
+    (!prow.length?'<p style="margin:8px 0"><b>No needs saved for '+esc(dayLabel(D))+' yet.</b> Paste them in step 1 with this production day.</p>':
+    '<p style="margin:6px 0 10px;font-size:17px"><b>'+(nMake?nMake+' of '+prow.length+' dressings to make':'✓ Stock covers everything')+'</b> for '+esc(dayLabel(D))+'.</p>'+
+    '<div class="scroll"><table class="stack"><thead><tr><th>Dressing</th><th class="n">Needed '+esc(dayLabel(D).split(' ')[0])+'</th><th class="n">'+(bufP?'With +'+bufP+' %':'Exact')+'</th><th class="n">In stock before</th><th class="n">To make</th></tr></thead><tbody>'+
+    prow.map(r=>'<tr><td data-l="Dressing"><b>'+esc(r.label)+'</b></td><td data-l="Needed" class="n">'+fmtNum(r.need)+'</td><td data-l="With extra" class="n">'+fmtNum(r.want)+'</td><td data-l="In stock before" class="n">'+(r.stock<0?'<b style="color:var(--red)">'+fmtNum(r.stock)+'</b>':fmtNum(r.stock))+(r.lc?'<div class="small mute">counted '+esc(dayLabel(r.lc).split(' ').slice(0,2).join(' '))+'</div>':'')+'</td><td data-l="To make" class="n"><b style="font-size:20px'+(r.make>0?';color:var(--red)':';color:var(--green)')+'">'+(r.make>0?fmtNum(r.make):'0 ✓')+'</b></td></tr>').join('')+'</tbody></table></div>'+
+    '<p class="small mute" style="margin:8px 0">To make = needed'+(bufP?' + '+bufP+' %':'')+' − stock before '+esc(dayLabel(D))+' (stock already takes off the needs of the days before).</p>'+
+    (nMake?'<button class="pri" id="dp_add" style="min-height:52px">Add '+nMake+' dressing tasks to '+esc(dayLabel(P))+'</button>':''))+'</div>';
+  // 3 · stock
+  h+='<h2>3 · Stock now</h2>'+(miss.length?'<p class="small" style="margin-top:0;color:var(--red)">Needs missing for '+miss.map(dayLabel).join(', ')+' – the stock may be too high.</p>':'')+(all.length?'<div class="scroll"><table class="stack"><thead><tr><th>Dressing</th><th class="n">In stock now</th><th>Last real count</th><th>Count now</th></tr></thead><tbody>'+
+    all.map(n=>{const now=stockCalc(moves,n,t),lc=lastCount(n);const diff=lc&&lc.expected!=null?(+lc.qty)-(+lc.expected):null;
+      return '<tr><td data-l="Dressing"><b>'+esc(label[n])+'</b></td><td data-l="In stock now" class="n"><b style="font-size:18px'+(now<0?';color:var(--red)':'')+'">'+fmtNum(now)+'</b></td>'+
       '<td data-l="Last real count">'+(lc?fmtNum(lc.qty)+' <span class="small mute">'+dayLabel(lc.date)+'</span>'+(diff!=null&&diff!==0?' <span class="pill '+(diff<0?'late':'done')+'" title="Counted minus expected">'+sign(diff)+'</span>':''):'<span class="mute">–</span>')+'</td>'+
       '<td data-l="Count now"><div class="btns"><input type="number" inputmode="numeric" min="0" step="1" data-cnt="'+esc(n)+'" placeholder="cups" style="width:86px" aria-label="Real count"><button data-cs="'+esc(n)+'">Set</button></div></td></tr>'}).join('')+'</tbody></table></div>'
-    +'<p class="small mute">The team can also count from their phones (button “Count dressing stock”). Red difference = fewer cups than expected (waste, breakage, mistakes).</p>':'<div class="empty">No dressings yet. They appear when a dressing task is finished.</div>');
-  // plan
-  h+='<h2>Plan production</h2><div class="form"><label>Prep day<input type="date" id="dp_day" value="'+prepDay+'"></label><label>Extra<select id="dp_buf"><option value="10"'+(buf===10?' selected':'')+'>+10 %</option><option value="0"'+(buf===0?' selected':'')+'>0 % (exact)</option></select></label></div>'+
-    '<label style="display:block;margin-top:12px">What is needed – one dressing per line<textarea id="dp_txt" data-keep placeholder="150 Caesar dressing\n120 Peanut dressing">'+esc(keep.txt||'')+'</textarea></label>'+
-    '<div class="row" style="margin-top:10px"><button class="pri" id="dp_calc">Calculate</button></div><div id="dp_out"></div>';
+    +'<p class="small mute">Stock = last real count + cups made (automatic when a dressing task is finished) − needs entered. The team can also count from their phones (“Count dressing stock”).</p>':'<div class="empty">No dressings yet. They appear when a dressing task is finished.</div>');
   // same dressing, two names → merge
   const dopt='<option value="">Choose…</option>'+all.map(n=>'<option value="'+esc(n)+'">'+esc(label[n])+'</option>').join('');
   h+='<h2>Same dressing, two names?</h2><p class="mute small" style="margin-top:0">“Peanut” and “Peanut dressing” are already the same. If two names are still the same dressing, merge them: stock, counts and history join, and new tasks with the old name go to the right stock.</p>'+
@@ -759,25 +768,16 @@ async function renderDressings(){const keep={day:$('#dp_day')?.value,buf:$('#dp_
   // consumption actions
   if($('#cs_shift'))$('#cs_shift').onclick=async e=>{const b=e.target;if(!b.dataset.sure){b.dataset.sure=1;b.textContent='Sure? Move '+early.length+' day'+(early.length>1?'s':'');return}b.disabled=true;
     try{const skip=[];for(const d of [...early].reverse())if(!await DB.moveUsedDate(d,nextDel(d)))skip.push(d);toast(skip.length?'Moved. Not moved (that day already had consumption): '+skip.map(dayLabel).join(', '):'Consumption moved to the production days.');st.missAt=0;renderDressings()}catch(x){err(x);renderDressings()}};
-  const saveCons=async rows=>{const d=$('#cs_day').value;if(!d)return;try{await DB.setConsumption(d,rows);$('#cs_txt').value='';delete $('#cs_txt').dataset.dirty;toast('Consumption saved for '+dayLabel(d)+'.');st.missAt=0;renderDressings()}catch(e){err(e)}};
+  const saveCons=async rows=>{const d=$('#cs_day').value;if(!d)return;try{await DB.setConsumption(d,rows);if(d>t){st.dpD=d;st.dpP=null;st.dpBuf=null}$('#cs_txt').value='';delete $('#cs_txt').dataset.dirty;toast('Needs saved for '+dayLabel(d)+'. See step 2.');st.missAt=0;renderDressings()}catch(e){err(e)}};
   $('#cs_save').onclick=()=>{const rows=parseNeeds($('#cs_txt').value);if(!rows.length){$('#cs_out').textContent='Write at least one line, e.g. 118 Caesar dressing';return}
     const unknown=rows.filter(r=>!label[r.name]).map(r=>r.label);if(unknown.length&&!$('#cs_save').dataset.sure){$('#cs_save').dataset.sure=1;$('#cs_out').innerHTML='<b style="color:var(--red)">Not known: '+esc(unknown.join(', '))+'</b> – check the spelling, or tap Save again to keep it.';return}
     saveCons(rows.map(r=>({date:$('#cs_day').value,name:r.name,label:r.label,kind:'used',qty:r.need})))};
   $('#cs_none').onclick=()=>saveCons([{date:$('#cs_day').value,name:'__none__',label:'none',kind:'used',qty:0}]);
   // plan actions
-  const draw=()=>{const needs=parseNeeds($('#dp_txt').value),pd=$('#dp_day').value||t,b=+$('#dp_buf').value/100;if(!needs.length){$('#dp_out').innerHTML='';dPlan=null;return}
-    const upto=pd>t?pd:t;  // needs already entered for the days up to the prep day are taken out first
-    const rows=needs.map(x=>{const stock=stockCalc(moves,x.name,upto),want=Math.ceil(x.need*(1+b)),make=Math.max(0,want-stock);return {...x,stock,want,make,isNew:!label[x.name],lc:lastCountOf(moves,x.name,t)}});dPlan={rows,pd};const nc=rows.filter(r=>!r.isNew&&r.lc!==t);
-    const ok=rows.filter(r=>r.make===0).length;
-    $('#dp_out').innerHTML='<div class="card" style="margin-top:12px"><b style="font-size:18px">'+(ok===rows.length?'✓ Stock is enough for '+dayLabel(pd):ok+' of '+rows.length+' enough · '+(rows.length-ok)+' to produce for '+dayLabel(pd))+'</b>'+
-      (upto>t&&fut.some(d=>d<=upto)?'<div class="small" style="margin-top:6px">Stock = today\'s stock minus the needs already entered for <b>'+fut.filter(d=>d<=upto).map(dayLabel).join(', ')+'</b>.</div>':'')+
-      (nc.length?'<div class="small" style="margin-top:6px">Not counted today: <b>'+nc.map(r=>esc(r.label)).join(', ')+'</b> – their stock is calculated, not counted.</div>':'<div class="small mute" style="margin-top:6px">All of them were counted today.</div>')+
-      (miss.length?'<div class="small" style="margin-top:6px;color:var(--red,#b00)">Consumption missing for '+miss.map(dayLabel).join(', ')+' (no count after it).</div>':'')+'</div>'+
-      '<div class="scroll" style="margin-top:12px"><table class="stack"><thead><tr><th>Dressing</th><th class="n">Needed</th><th class="n">With extra</th><th class="n">'+(upto>t?'Left after '+esc(dayLabel(upto)):'In stock')+'</th><th>Counted</th><th class="n">To produce</th></tr></thead><tbody>'+rows.map(r=>'<tr><td data-l="Dressing"><b>'+esc(r.label)+'</b>'+(r.isNew?' <span class="pill paused" title="Not seen before – check the spelling">new name</span>':'')+'</td><td data-l="Needed" class="n">'+fmtNum(r.need)+'</td><td data-l="With extra" class="n">'+fmtNum(r.want)+'</td><td data-l="In stock" class="n">'+(r.stock<0?'<b style="color:var(--red)" title="Missing for the needs already entered – added to To produce">'+fmtNum(r.stock)+'</b>':fmtNum(r.stock))+'</td><td data-l="Counted">'+(r.lc===t?'<span class="pill done">today</span>':r.lc?'<span class="pill paused">'+esc(dayLabel(r.lc))+'</span>':'<span class="pill">never</span>')+'</td><td data-l="To produce" class="n">'+(r.make?'<b style="font-size:18px">'+fmtNum(r.make)+'</b>':'<span class="pill done">✓ enough</span>')+'</td></tr>').join('')+'</tbody></table></div>'+
-      '<div class="row" style="margin-top:8px"><button class="pri" id="dp_add">Add '+rows.filter(r=>r.make>0).length+' dressing tasks to '+dayLabel(pd)+'</button></div><p class="small mute">Planning does not change the stock – only real consumption and counts do.</p>';
-    $('#dp_add').onclick=savePlan};
-  $('#dp_calc').onclick=draw;$('#dp_buf').onchange=draw;$('#dp_day').onchange=()=>{const w=U.dow($('#dp_day').value);$('#dp_buf').value=[4,5].includes(w)?'0':'10';draw()};
-  if($('#dp_txt').value.trim())draw();
+  $('#dp_D').onchange=e=>{st.dpD=e.target.value;st.dpP=null;st.dpBuf=null;renderDressings()};
+  $('#dp_P').onchange=e=>{st.dpP=e.target.value;st.dpBuf=null;renderDressings()};
+  $('#dp_buf').onchange=e=>{st.dpBuf=+e.target.value;renderDressings()};
+  if($('#dp_add'))$('#dp_add').onclick=savePlan;
   main().querySelectorAll('[data-cs]').forEach(b=>b.onclick=async()=>{const n=b.dataset.cs,inp=main().querySelector('[data-cnt="'+CSS.escape(n)+'"]'),v=parseFloat(inp.value);if(!(v>=0)){inp.focus();return}
     try{const exp=await DB.countDressing(label[n]||n,v,t);toast('Stock set: '+(label[n]||n)+' = '+fmtNum(v)+' cups (expected '+fmtNum(exp)+')');renderDressings()}catch(e){err(e)}});
   const merge=async(f,i,b)=>{if(!f||!i||f===i){toast('Choose two different dressings.');return}if(!b.dataset.sure){b.dataset.sure=1;const o=b.textContent;b.textContent='Sure? '+label[f]+' becomes '+label[i];setTimeout(()=>{b.textContent=o;delete b.dataset.sure},4000);return}
@@ -792,7 +792,7 @@ async function savePlan(){if(!dPlan)return;const {rows,pd}=dPlan;
     for(const r of rows)if(!isDress(r.name)){st.dress.push(r.name);DB.setDressingName(r.label,true).catch(console.warn)}
     if(ins.length){const nw=await DB.insertTasks(ins);DB.notify({kind:'tasks',mode:'new',task_ids:nw.map(x=>x.id)})}
     toast(ins.length?ins.length+' dressing task'+(ins.length>1?'s':'')+' added to '+dayLabel(pd)+' – assign them on the Today board.':'Nothing to produce – stock covers it.');
-    $('#dp_txt').value='';delete $('#dp_txt').dataset.dirty;dPlan=null;renderDressings()}catch(e){err(e)}}
+    dPlan=null;renderDressings()}catch(e){err(e)}}
 
 /* ---------------- dressing count (everyone) ---------------- */
 async function renderCount(){main().innerHTML='<div class="band"><p class="mute">Loading…</p></div>';let labels=[],done={};try{labels=await DB.dressingLabels();st.dAlias=await DB.dressingAliases().catch(()=>({}));try{for(const c of await DB.countedToday())done[c.name]=c}catch(e){}}catch(e){main().innerHTML='<div class="band"><div class="empty">Could not load the dressings: '+esc(e.message)+'</div></div>';return}
