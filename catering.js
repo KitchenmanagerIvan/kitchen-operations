@@ -257,7 +257,7 @@ async function deliverPdf(blob,name){const file=new File([blob],name,{type:'appl
   const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.target='_blank';a.rel='noopener';
   if(!/iPhone|iPad|iPod/.test(navigator.userAgent))a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000)}
 function sheet(x,portions,e,src){const ing=x.ingredients||[],waste=ing.some(i=>num(i.gross)>num(i.net)),steps=String(x.instructions||'').split(/\r?\n/).map(s=>s.trim()).filter(Boolean);
-  return '<article class="sheet"><header class="sh-top"><span>'+(e?esc(e.company):'Bella&amp;Bona Munich · Catering')+'</span><span>'+(e?'Ready by '+esc(when(e)):'Printed '+dayLabel(today()))+'</span></header>'+
+  return '<article class="sheet"><header class="sh-top"><span>'+(e?esc(e.company):esc((window.PREP_CONFIG||{}).KITCHEN_NAME||'Bella&amp;Bona')+' · Catering')+'</span><span>'+(e?'Ready by '+esc(when(e)):'Printed '+dayLabel(today()))+'</span></header>'+
   '<div class="sh-main"><div class="sh-left"><div class="sh-photo"'+(src?' style="background-image:url(&quot;'+esc(src)+'&quot;)"':'')+'>'+(src?'':'<span>No photo yet</span>')+'</div>'+
     ((x.tags||[]).length?'<div class="sh-tags">'+x.tags.map(t=>'<span>'+esc(t)+'</span>').join('')+'</div>':'')+
     '<div class="sh-big"><b>'+fmtNum(portions)+'</b><span>portions</span></div>'+(e&&e.note?'<p class="sh-note">'+esc(e.note)+'</p>':'')+'</div>'+

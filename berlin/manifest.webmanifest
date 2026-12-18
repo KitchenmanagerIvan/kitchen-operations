@@ -1,0 +1,15 @@
+{
+  "id": "/kitchen-operations/berlin/",
+  "name": "Kitchen Operations Berlin",
+  "short_name": "Kitchen Ops BER",
+  "start_url": "/kitchen-operations/berlin/",
+  "scope": "/kitchen-operations/berlin/",
+  "display": "standalone",
+  "background_color": "#024930",
+  "theme_color": "#024930",
+  "icons": [
+    {"src": "https://kitchenmanagerivan.github.io/kitchen-operations/bb-ops-icon-180.png", "sizes": "180x180", "type": "image/png", "purpose": "any"},
+    {"src": "https://kitchenmanagerivan.github.io/kitchen-operations/bb-ops-icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "https://kitchenmanagerivan.github.io/kitchen-operations/bb-ops-icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"}
+  ]
+}
