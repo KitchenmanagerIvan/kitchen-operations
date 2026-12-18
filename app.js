@@ -556,8 +556,11 @@ function parseLine(l){let qty=0,unit='',item='',who='',nt='',action='',urgent=fa
   if(/(^|\s)!(\s|$)|!$/.test(l)){urgent=true;l=l.replace(/(^|\s)!+(?=\s|$)/g,' ').replace(/!+$/,'').trim()}
   if(l.includes('|')||l.includes('\t')){let p=(l.includes('|')?l.split('|'):l.split('\t')).map(x=>x.trim());
     if(p.some(x=>/^cook$/i.test(x))){action='cook';p=p.filter(x=>!/^cook$/i.test(x))}
+    // other column order: ingredient · quantity · who · instructions → quantity first
+    let allQ=false;const QC=/^([\d.,]+\s*[a-zA-Z]*\s*\??|all|alle|tutto|todo)$/i;
+    if(p[0]&&!/^[\d.,]/.test(p[0])&&p[1]&&QC.test(p[1])){const q=p[1];p.splice(1,1);if(/^(all|alle|tutto|todo)$/i.test(q)){allQ=true;while(p.length<3)p.push('');p.push('All of it');p.unshift('')}else p.unshift(q)}
     const m=(p[0]||'').match(/^([\d.,]+)\s*([a-zA-Z]+)?\s*(\?+)?$/);let unsure=false;
-    if(m){qty=parseFloat(m[1].replace(',','.'))||0;unsure=!!m[3];if(m[2])unit=m[2];else if(U2.test(p[1]||'')){unit=p[1];p.splice(1,1)}}else p.unshift('');
+    if(m){qty=parseFloat(m[1].replace(',','.'))||0;unsure=!!m[3];if(m[2])unit=m[2];else if(U2.test(p[1]||'')){unit=p[1];p.splice(1,1)}}else if(!allQ)p.unshift('');
     item=p[1]||'';who=p[2]||'';if(!qty){const t=item.match(/^(.+?)\s*[:=]\s*([\d.,]+)\s*$/);if(t){item=t[1];qty=parseFloat(t[2].replace(',','.'))||0}}nt=p.slice(3).filter(Boolean).join(' · ');if(unsure)nt=(nt?nt+' · ':'')+'check quantity ??';
     if(/^(ta?r?a?ys?|tarys|treys?)$/i.test(unit))unit='trays';if(/^gr$/i.test(unit))unit='g';
     // instructions decide the type: steam / boil / heat … = Cook, cut / slice … = Cut
@@ -594,7 +597,10 @@ function blockPaste(raw){const L=raw.split(/\r?\n/);if(L.filter(l=>l.split('\t')
       if(!(qn>0)){if(!q0&&(i0.length>30||/[.!]/.test(i0)))note[h]=i0;continue}   // no quantity → not shown
       out.push({line:[q0,i0,w0,note[h]].join('\t'),act:SEC_ACT(sec[h])})}}
   return out}
-async function addPaste(){const raw=$('#paste').value,blk=blockPaste(raw);const lines=blk?blk.map(b=>b.line):raw.split(/\r?\n/).map(l=>l.trim()).filter(Boolean);if(!lines.length)return;
+// header row ("Ingredient · Quantity · Who · Instructions") and a title row ("Prep 21/12 Salvatore") are not tasks
+const isHeadRow=l=>{const c=l.split(/\t|\|/).map(x=>x.trim().toLowerCase());return c.some(x=>/^(ingredients?|item|product|zutat)$/.test(x))&&c.some(x=>/^(quantity|qty|amount|menge|who|person)$/.test(x))};
+const isTitleRow=l=>{if(!/\t|\|/.test(l))return false;const c=l.split(/\t|\|/).map(x=>x.trim()).filter(Boolean);return c.length===1&&/\d{1,2}[\/.]\d{1,2}/.test(c[0])};
+async function addPaste(){const raw=$('#paste').value,blk=blockPaste(raw);const lines=(blk?blk.map(b=>b.line):raw.split(/\r?\n/).filter(l=>!isHeadRow(l)&&!isTitleRow(l)).map(l=>l.trim())).filter(Boolean);if(!lines.length)return;
   $('#addBtn').disabled=true;const base=Math.max(0,...st.tasks.map(t=>t.sort||0));const rows=[],unknown=[];
   // cleaning plan lines: "Area A <tab> Fawad <tab> Daily and weekly" / "Week cleaning <tab> All <tab> Oven"
   const isClean=l=>{const c=l.split('\t').map(x=>x.trim());return c.length>=2&&!/^[\d.,]+\s*[a-z]*$/i.test(c[0])&&(/^(area|zone|bereich)\s*\w/i.test(c[0])||/clean|limpieza|reinigung/i.test(c[0]))};
